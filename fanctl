@@ -1,0 +1,66 @@
+#!/bin/bash
+
+HWMON_PATH=""
+PWM_ENABLE=""
+
+# find hp hwmon
+for i in /sys/class/hwmon/hwmon*; do
+    NAME=$(cat "$i/name" 2>/dev/null)
+    if [ "$NAME" = "hp" ]; then
+        HWMON_PATH="$i"
+        break
+    fi
+done
+
+[ -z "$HWMON_PATH" ] && echo "hp introuvable" && exit 1
+
+for f in "$HWMON_PATH"/pwm*_enable; do
+    [ -f "$f" ] && PWM_ENABLE="$f" && break
+done
+
+[ -z "$PWM_ENABLE" ] && echo "pwm introuvable" && exit 1
+
+CURRENT=$(cat "$PWM_ENABLE")
+
+set_value() {
+    echo "$1" | sudo tee "$PWM_ENABLE" > /dev/null
+    echo "hp => $1"
+}
+
+show_status() {
+    echo "$CURRENT"
+}
+
+toggle() {
+    if [ "$CURRENT" = "0" ]; then
+        set_value 2
+    else
+        set_value 0
+    fi
+}
+
+usage() {
+    echo "fanctl usage:"
+    echo "  status   show current mode"
+    echo "  -s       toggle mode (0 <-> 2)"
+    echo "  0        set mode 0"
+    echo "  2        set mode 2"
+}
+
+case "$1" in
+    status)
+        show_status
+        ;;
+    -s)
+        toggle
+        ;;
+    0|2)
+        set_value "$1"
+        ;;
+    "")
+        usage
+        ;;
+    *)
+        usage
+        ;;
+esac

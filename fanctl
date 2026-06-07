@@ -3,6 +3,17 @@
 HWMON_PATH=""
 PWM_ENABLE=""
 
+DEBUG=0
+
+# -----------------------------
+# debug helper
+# -----------------------------
+log() {
+    if [ "$DEBUG" -eq 1 ]; then
+        echo "[debug] $1"
+    fi
+}
+
 # -----------------------------
 # find hp hwmon
 # -----------------------------
@@ -45,11 +56,26 @@ check_pstate() {
     return 0
 }
 
+# -----------------------------
+# fan control
+# -----------------------------
 set_fan() {
-    echo "$1" | sudo tee "$PWM_ENABLE" > /dev/null
-    echo "fan => $1"
+    VALUE="$1"
+
+    if [ -z "$VALUE" ]; then
+        echo "missing fan value"
+        return 1
+    fi
+
+    log "setting fan = $VALUE"
+
+    echo "$VALUE" | sudo tee "$PWM_ENABLE" > /dev/null
+    echo "fan => $VALUE"
 }
 
+# -----------------------------
+# turbo control
+# -----------------------------
 set_turbo() {
     VALUE="$1"
 
@@ -57,15 +83,31 @@ set_turbo() {
         exit 1
     fi
 
-    if [ "$VALUE" -lt 1 ] || [ "$VALUE" -gt 100 ]; then
-        echo "turbo value must be 1-100"
+    if [ -z "$VALUE" ]; then
+        echo "missing turbo value"
         exit 1
     fi
 
+    log "input = $VALUE"
+
+    if ! echo "$VALUE" | grep -Eq '^[0-9]+$'; then
+        echo "invalid value (must be number 1-100)"
+        exit 1
+    fi
+
+    if [ "$VALUE" -lt 1 ]; then VALUE=1; fi
+    if [ "$VALUE" -gt 100 ]; then VALUE=100; fi
+
+    log "writing to max_perf_pct"
+
     echo "$VALUE" | sudo tee "$MAX_PERF" > /dev/null
-    echo "cpu turbo limit => $VALUE%"
+
+    echo "cpu limit => $(cat $MAX_PERF)%"
 }
 
+# -----------------------------
+# status
+# -----------------------------
 show_status() {
     echo "fan mode: $CURRENT"
 
@@ -76,6 +118,9 @@ show_status() {
     fi
 }
 
+# -----------------------------
+# toggle fan
+# -----------------------------
 toggle() {
     if [ "$CURRENT" = "0" ]; then
         set_fan 2
@@ -84,14 +129,30 @@ toggle() {
     fi
 }
 
-usage() {
-    echo "fanctl usage:"
-    echo "  status            show fan + cpu status"
-    echo "  -s                toggle fan mode"
-    echo "  0|2               set fan mode"
-    echo "  turbo <1-100>     limit CPU turbo percentage"
+# -----------------------------
+# debug command
+# -----------------------------
+debug_cpu() {
+    echo "intel_pstate status: $(cat $INTEL_PSTATE 2>/dev/null)"
+    echo "max_perf_pct: $(cat $MAX_PERF 2>/dev/null)"
+    echo "governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)"
 }
 
+# -----------------------------
+# usage
+# -----------------------------
+usage() {
+    echo "fanctl usage:"
+    echo "  status          show current fan mode and CPU performance limit"
+    echo "  -s              toggle fan mode (0 <-> 2)"
+    echo "  0|2             set fan mode directly: 0 = manual, 2 = firmware-controlled"
+    echo "  turbo <1-100>   cap CPU max performance via intel_pstate (100 = no cap)"
+    echo "  debug           dump raw intel_pstate values and CPU governor"
+}
+
+# -----------------------------
+# args
+# -----------------------------
 case "$1" in
     status)
         show_status
@@ -106,8 +167,8 @@ case "$1" in
         shift
         set_turbo "$1"
         ;;
-    "")
-        usage
+    debug)
+        debug_cpu
         ;;
     *)
         usage

@@ -1,3 +1,5 @@
+# 🛠 install.sh
+
 #!/bin/bash
 
 set -e
@@ -11,7 +13,6 @@ if [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
-# backup ancien si existe
 if [ -f "$INSTALL_PATH" ]; then
     cp "$INSTALL_PATH" "$INSTALL_PATH.bak"
     echo "Backup created: fanctl.bak"

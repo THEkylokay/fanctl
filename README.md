@@ -9,7 +9,7 @@ It toggles `pwm*_enable` between mode `0` (manual) and `2` (firmware-controlled)
 ## Installation
 
 ```bash
-git clone https://github.com/yourname/fanctl
+git clone https://github.com/THEkylokay/fanctl
 cd fanctl
 sudo bash install.sh
 ```
@@ -23,6 +23,9 @@ fanctl status   # show current mode (0 or 2)
 fanctl -s       # toggle mode (0 ↔ 2)
 fanctl 0        # force mode 0
 fanctl 2        # force mode 2
+
+fanctl turbo 100     # max CPU performance (turbo fully enabled)
+fanctl turbo 75      # limit CPU performance to 75%, can put any value between 1-100
 ```
 
 ---

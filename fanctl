@@ -3,7 +3,9 @@
 HWMON_PATH=""
 PWM_ENABLE=""
 
+# -----------------------------
 # find hp hwmon
+# -----------------------------
 for i in /sys/class/hwmon/hwmon*; do
     NAME=$(cat "$i/name" 2>/dev/null)
     if [ "$NAME" = "hp" ]; then
@@ -22,29 +24,72 @@ done
 
 CURRENT=$(cat "$PWM_ENABLE")
 
-set_value() {
+# -----------------------------
+# CPU intel_pstate check
+# -----------------------------
+INTEL_PSTATE="/sys/devices/system/cpu/intel_pstate/status"
+MAX_PERF="/sys/devices/system/cpu/intel_pstate/max_perf_pct"
+
+check_pstate() {
+    if [ ! -f "$INTEL_PSTATE" ]; then
+        echo "intel_pstate non disponible"
+        return 1
+    fi
+
+    STATE=$(cat "$INTEL_PSTATE")
+    if [ "$STATE" != "active" ]; then
+        echo "intel_pstate non actif ($STATE)"
+        return 1
+    fi
+
+    return 0
+}
+
+set_fan() {
     echo "$1" | sudo tee "$PWM_ENABLE" > /dev/null
-    echo "hp => $1"
+    echo "fan => $1"
+}
+
+set_turbo() {
+    VALUE="$1"
+
+    if ! check_pstate; then
+        exit 1
+    fi
+
+    if [ "$VALUE" -lt 1 ] || [ "$VALUE" -gt 100 ]; then
+        echo "turbo value must be 1-100"
+        exit 1
+    fi
+
+    echo "$VALUE" | sudo tee "$MAX_PERF" > /dev/null
+    echo "cpu turbo limit => $VALUE%"
 }
 
 show_status() {
-    echo "$CURRENT"
+    echo "fan mode: $CURRENT"
+
+    if [ -f "$MAX_PERF" ]; then
+        echo "cpu limit: $(cat $MAX_PERF)%"
+    else
+        echo "cpu limit: unavailable"
+    fi
 }
 
 toggle() {
     if [ "$CURRENT" = "0" ]; then
-        set_value 2
+        set_fan 2
     else
-        set_value 0
+        set_fan 0
     fi
 }
 
 usage() {
     echo "fanctl usage:"
-    echo "  status   show current mode"
-    echo "  -s       toggle mode (0 <-> 2)"
-    echo "  0        set mode 0"
-    echo "  2        set mode 2"
+    echo "  status            show fan + cpu status"
+    echo "  -s                toggle fan mode"
+    echo "  0|2               set fan mode"
+    echo "  turbo <1-100>     limit CPU turbo percentage"
 }
 
 case "$1" in
@@ -55,7 +100,11 @@ case "$1" in
         toggle
         ;;
     0|2)
-        set_value "$1"
+        set_fan "$1"
+        ;;
+    turbo)
+        shift
+        set_turbo "$1"
         ;;
     "")
         usage

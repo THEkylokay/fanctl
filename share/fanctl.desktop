@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=fanctl
+GenericName=Fan & CPU Turbo Control
+Comment=Switch fan mode and cap or disable CPU turbo
+Exec=fanctl gui
+Icon=fanctl
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=fan;cpu;turbo;cooling;pstate;performance;

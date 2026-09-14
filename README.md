@@ -1,73 +1,194 @@
 # fanctl
 
-Simple CLI tool to control fan mode and CPU performance on HP Victus 16 (1000 series) via the Linux hwmon and intel_pstate interfaces.
+A **GUI app** (with a CLI fallback) to control fan mode, run custom fan curves,
+and cap or disable CPU turbo on HP Victus 16 (1000 series) laptops, via the
+Linux `hp` hwmon and `intel_pstate` interfaces.
+
+Start the app, authenticate once, then use:
+
+- **Live sensors** — a column of temperatures (CPU package & hottest core, NVIDIA
+  dGPU, NVMe, board) and fan RPMs, colour-coded (amber ≥60 °C, red ≥80 °C). Read
+  straight from the kernel `hwmon` interface (the same source `psensor` uses), so
+  psensor does **not** need to be installed or open. The dGPU is only queried when
+  it's already awake, never waking a suspended GPU.
+- **Fan mode** — three real hardware modes:
+  - `0` **Maximum Effort** — fixed override, fans locked at full blast
+  - `1` **Manual** — the Fan Curve panel takes over (see below)
+  - `2` **Auto** — firmware-controlled (default; has a known bug on this
+    hardware — see "Why a custom curve" below)
+- **Fan Curve** — a fully custom temperature → fan-speed curve, editable by
+  clicking/dragging points on a graph (40–90 °C), with up to **3 saved
+  profiles**. It only drives the fan while **Manual** is selected (an ON/OFF
+  badge on the panel shows this) — switching to Maximum Effort or Auto
+  disengages it instantly, and every edit (drag, delete, switch profile)
+  applies live, no extra button to click. Driven by whichever sensor is
+  hottest right now (CPU, GPU, NVMe, board) — see "How it works" for why
+  there's one curve rather than one per component.
+- **CPU turbo** — a vertical slider from **100 % (top)** down to **0 (bottom)**,
+  where **0 fully disables Intel Turbo Boost** (not just a low cap)
+- **Fan mode and turbo are remembered** — whatever you last set is saved
+  automatically (no button to click) and re-applied the next time fanctl
+  starts, including after a reboot: the kernel driver settings fanctl
+  controls are volatile and reset to their own defaults (Auto, full turbo)
+  on every boot, so without this every reboot would quietly undo your choice.
 
 ---
 
-## Installation
+## Install (the .deb)
 
 ```bash
-git clone https://github.com/THEkylokay/fanctl
-cd fanctl
+./build-deb.sh                       # produces dist/fanctl_<version>_all.deb
+sudo apt install ./dist/fanctl_*_all.deb
+```
+
+Then launch **fanctl** from your application menu, or run `fanctl` in a terminal.
+`apt` pulls in the dependencies (`python3-tk`, `pkexec`) automatically.
+
+### Or install from source (no package)
+
+```bash
 sudo bash install.sh
+sudo apt install python3-tk        # if not already present
 ```
-
-> Do not run with `source` or `. install.sh` — that would execute the script in your current shell and kill your terminal on any error. Always use `bash install.sh`.
 
 ---
 
-## Usage
+## How authentication works
+
+Changing fan/CPU settings needs root. When the GUI starts it launches a small
+privileged helper through **`pkexec`**, so you get **one** system password
+prompt at launch. After that, every click is applied instantly for the rest of
+the session — the app never sees or stores your password. The helper can only
+write a fixed set of sysfs files (fan mode, the fan's PWM duty value,
+`max_perf_pct`, `no_turbo`); nothing else.
+
+**Safety net**: a fan curve only keeps being enforced as long as the GUI window
+is open and its tick loop keeps re-evaluating temperature → duty. If the app
+closes (or crashes) while Manual mode is engaged, the root helper hands control
+back to Auto on its own, as its last act before exiting — the fan is never left
+pinned at a stale duty cycle with nothing watching it.
+
+**Stress override**: independent of the curve, if any sensor hits 90 °C while
+a fan reads 0 RPM (Auto mode's own bug — see below), fanctl forces Manual mode
+at 100 % right then, regardless of what mode or curve you had set. This is the
+one case where the app overrides your own settings without asking.
+
+---
+
+## Fan Curve profiles
+
+Up to 3 profiles, saved to `~/.config/fanctl/profiles.json`. There is no
+default profile — create the first one yourself with the **+** button. Editing
+a curve (drag a point, double-click to remove one) always works, in any fan
+mode; it only *applies to the fan* while **Manual** is selected. A separate
+**Save** button persists your edits to disk for next time — editing and saving
+are independent, so you can tweak and preview live without committing yet.
+
+**90 °C always means 100 %.** That anchor point is fixed and cannot be edited
+or removed — it's a hard ceiling, not a suggestion. The coldest point on the
+curve is likewise pinned to exactly 40 °C (it can be dragged up/down but never
+sideways, and can't be deleted), so the curve always reaches the left edge of
+the graph — no gap, no undefined region below your first point.
+
+**There's also a minimum curve you can't drag below** — you can always raise
+points higher, never lower:
+
+| Temp (°C) | 40 | 50 | 60 | 70 | 75 | 80 | 90 |
+|---|---|---|---|---|---|---|---|
+| Min % | 0 | 0 | 0 | 15 | 25 | 40 | 100 |
+
+A brand new profile starts exactly on this floor. It's enforced both in the
+editor (a point can't be dragged below it) and in the evaluation logic itself,
+so even a hand-edited `profiles.json` can't bypass it.
+
+**Stored resiliently**: profiles (and the remembered fan mode/turbo settings)
+are kept in `~/.config/fanctl/` — untouched by installing or upgrading the
+`.deb`, since packages never touch your home directory. Every save also keeps
+one rolling backup, and a fanctl update that ever changes how this data is
+stored will migrate old files forward rather than silently discarding them.
+
+### Smoothing
+
+The curve doesn't react to a single instantaneous temperature reading — it
+would otherwise blast the fan for a split second on every brief spike and
+then snap straight back down the instant it passed. Instead:
+
+- the input temperature is a **3-second rolling average**, so a spike that
+  doesn't stick around fades out gradually instead of vanishing instantly
+- the output percentage **rises immediately** but **only drops over up to
+  5 seconds**, so a cooling trend eases the fan down instead of cutting it
+- a flat **+2 %** margin is added on top of whatever the curve computes, as a
+  small extra cushion (capped at 100 %)
+
+The emergency stress override (90 °C + a stalled fan) deliberately bypasses
+all of this — it reacts to the raw instantaneous reading with no delay and no
+margin, straight to 100 %.
+
+### Why a custom curve
+
+On this hardware, Auto mode (`2`) has a real, reproducible bug: after
+(re)gaining control — at boot, or right after switching back from another fan
+mode — the firmware can leave both fans at 0 RPM for a minute or more even
+while the CPU climbs into the 70–90 °C range, before it "wakes up" on its own.
+A custom curve run by fanctl itself avoids this entirely, since it's the one
+deciding fan speed continuously rather than waiting on the firmware's own
+(buggy) judgment.
+
+---
+
+## CLI
+
+The GUI is the main interface, but these commands still work for scripting:
 
 ```
-fanctl status          show current fan mode and CPU performance limit
+fanctl                 launch the GUI (default)
+fanctl status          show current fan mode and turbo state
+fanctl 0 | 2           set fan mode (0 = Maximum Effort, 2 = Auto)
 fanctl -s              toggle fan mode (0 <-> 2)
-fanctl 0|2             set fan mode directly: 0 = manual, 2 = firmware-controlled
-fanctl turbo <1-100>   cap CPU max performance via intel_pstate (100 = no cap)
-fanctl debug           dump raw intel_pstate values and CPU governor
+fanctl turbo <0-100>   cap CPU max performance (0 = disable turbo)
+fanctl turbo on|off    turbo fully on (100%) / disabled
+fanctl debug           dump raw intel_pstate values
 ```
 
-### Examples
-
-```bash
-fanctl status       # check current state
-fanctl -s           # quick toggle between manual and firmware mode
-fanctl 0            # force manual fan control (fan stops responding to firmware)
-fanctl 2            # hand fan control back to firmware
-
-fanctl turbo 100    # full performance, no cap
-fanctl turbo 75     # limit CPU to 75% max — reduces heat and power draw
-fanctl turbo 50     # half power, good for silent work sessions
-
-fanctl debug        # check intel_pstate status and governor
-```
+Fan curves are GUI-only — Manual mode needs the live tick loop to mean
+anything, so there's no `fanctl curve` one-shot command.
 
 ---
 
 ## How it works
 
-**Fan control** — writes to `pwm*_enable` in the `hp` hwmon interface:
-- `0` = manual mode (firmware stops adjusting the fan)
-- `2` = firmware-controlled (default, fan responds to temperature)
+**Fan mode** — writes to `pwm*_enable` in the `hp` hwmon interface:
+- `0` = fixed override (Maximum Effort) — firmware stops adjusting the fan, it
+  runs at a constant high speed
+- `1` = manual duty cycle — the sibling `pwm*` file (0–255) becomes a real,
+  continuous speed knob; confirmed by direct hardware testing (writing ~50%
+  holds a real, proportional RPM, not just on/off)
+- `2` = firmware-controlled (default)
 
-**CPU turbo / performance cap** — writes to `intel_pstate/max_perf_pct`:
-- limits the maximum frequency the CPU can reach
-- useful for reducing heat on sustained workloads without touching the fan directly
-- requires `intel_pstate` driver in `active` mode
+This hardware exposes exactly **one** PWM channel (`pwm1`) — confirmed
+directly: there is no `pwm2`, no per-fan control file of any kind, even
+though there are two physical fans (`fan1_input`/`fan2_input`, both read-only
+tachometers). Both fans are always driven by the same duty cycle. This is why
+there's a single fan curve rather than one per component — two curves could
+never actually behave independently on this machine, since there's only one
+output for them to share.
 
----
+**CPU turbo** — two `intel_pstate` files:
+- `max_perf_pct` caps the maximum performance (1–100). The driver won't go
+  **below `min_perf_pct`** — that's the ~16 % floor you can't cross by lowering
+  the percentage; it's a driver limit, not an app one.
+- `no_turbo` is the real on/off switch (`0` = on, `1` = off). Setting the slider
+  to **0** writes `no_turbo=1` to turn turbo off completely; moving it back up
+  re-enables turbo and applies the cap.
 
-## Why this exists
-
-No simple Linux utility provided direct manual toggling of fan control mode on HP Victus 16 laptops. Most existing solutions rely on full `fancontrol` daemons or don't expose this low-level switch.
-
-`fanctl` is a minimal workaround to directly control this missing functionality.
+Requires the `intel_pstate` driver in `active` mode.
 
 ---
 
 ## Supported hardware
 
 - HP Victus 16 (1000 series)
-- Linux kernels exposing the `hp` hwmon interface (`pwm*_enable`)
-- Intel CPUs with `intel_pstate` driver for turbo control
+- Linux kernels exposing the `hp` hwmon interface (`pwm*_enable`, `pwm*`)
+- Intel CPUs with the `intel_pstate` driver for turbo control
 
-> Requires `sudo`. Behavior may vary depending on BIOS / EC firmware.
+> Behavior may vary depending on BIOS / EC firmware.

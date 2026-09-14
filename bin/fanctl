@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+"""fanctl launcher — finds the app modules and hands off to the CLI dispatcher.
+
+Works both installed (/usr/lib/fanctl) and straight from a source checkout
+(../app next to this script), so the same file ships in the .deb and runs in dev.
+"""
+
+import os
+import sys
+
+_here = os.path.dirname(os.path.realpath(__file__))
+_candidates = [
+    os.environ.get("FANCTL_LIB"),
+    "/usr/lib/fanctl",
+    os.path.join(os.path.dirname(_here), "app"),  # source checkout: ../app
+    _here,
+]
+
+for _d in _candidates:
+    if _d and os.path.exists(os.path.join(_d, "core.py")):
+        sys.path.insert(0, _d)
+        break
+else:
+    sys.stderr.write("fanctl: could not locate application files\n")
+    raise SystemExit(1)
+
+import cli  # noqa: E402
+
+raise SystemExit(cli.main(sys.argv[1:]))

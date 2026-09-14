@@ -10,7 +10,7 @@ set -euo pipefail
 umask 022  # so created dirs are 0755 and heredoc files 0644
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VERSION="${1:-3.0.2}"
+VERSION="${1:-3.0.3}"
 PKG="fanctl"
 ARCH="all"
 MAINTAINER="THEkylokay <arthur.bramas@gmail.com>"
@@ -73,8 +73,9 @@ Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
 Description: Fan mode, a custom fan curve, and CPU turbo control for HP Victus 16
  A GUI (and CLI) to switch the laptop fan between Maximum Effort, Manual and
- Auto, run a fully custom temperature-to-fan-speed curve with up to 3 saved
- profiles, view live temperature/RPM sensors, and cap or fully disable the
+ Auto, run a fully custom temperature-to-fan-speed curve with up to 8 saved
+ profiles (each a full preset: curve + CPU turbo %), view live
+ temperature/RPM sensors, and cap or fully disable the
  CPU turbo through intel_pstate. Applying changes requires authentication.
 EOF
 

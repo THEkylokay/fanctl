@@ -1,8 +1,11 @@
 #!/usr/bin/python3
 """fanctl GUI — live sensors, fan/CPU-turbo control, and a custom fan curve.
 
-Layout is fixed, never rearranges with window size: sensors top-left, fan
-mode + CPU turbo top-right, the fan curve below spanning both.
+Layout is fixed, never rearranges with window size — a 2x2 grid: sensors
+top-left, fan mode + CPU turbo top-right, the fan curve graph bottom-left,
+profiles (tabs + save/delete) bottom-right. Profiles are full presets, not
+just a curve: each one also carries a CPU turbo % (see curves.py's
+docstring), so switching profiles re-applies both together.
 
 Fan has three real modes on this hardware (confirmed by direct testing):
   0 = "Maximum Effort" — fixed override, fans locked at full blast
@@ -220,6 +223,7 @@ class FanctlApp:
         self._redraw_curve()
         self._update_curve_controls_state()
         self._update_curve_onoff_badge()
+        self._update_profile_turbo_label()
         self._set_controls_enabled(False)
 
         self._apply_minsize()
@@ -250,7 +254,7 @@ class FanctlApp:
         r = self.root
         r.title("fanctl")
         r.configure(bg=BG)
-        r.geometry("900x620")
+        r.geometry("900x830")
 
         tk.Label(r, text="fanctl", bg=BG, fg=FG,
                  font=("Sans", 20, "bold")).pack(pady=(14, 0))
@@ -277,6 +281,7 @@ class FanctlApp:
         self.sensors_card = self._build_sensors_card(self.content)
         self.controls_card = self._build_controls_card(self.content)
         self.curves_card = self._build_curves_card(self.content)
+        self.profiles_card = self._build_profiles_card(self.content)
 
         self._apply_layout()
 
@@ -290,19 +295,20 @@ class FanctlApp:
         by measuring the natural total layout once rather than hand-adding up
         font-dependent chrome heights (title, banner, footer, padding, ...).
         Card sizes themselves were derived the same way, by hand, during
-        layout tuning — see docs/debug-dimensions-howto.md if that's ever
-        needed again.
+        layout tuning (see docs/debug-dimensions-howto.md) — that covers all
+        four cards: sensors, controls, curves, profiles.
         """
         self.root.update_idletasks()
         self.root.minsize(self.root.winfo_reqwidth(), self.root.winfo_reqheight())
 
     def _apply_layout(self):
-        # Fixed arrangement, never changes with window size: sensors top-left,
-        # controls top-right (same row), curve below spanning both columns.
-        self.sensors_card.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        self.controls_card.grid(row=0, column=1, sticky="nsew")
-        self.curves_card.grid(row=1, column=0, columnspan=2, sticky="nsew",
-                              pady=(8, 0))
+        # Fixed 2x2 arrangement, never changes with window size:
+        #   sensors  | controls
+        #   curves   | profiles
+        self.sensors_card.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=(0, 8))
+        self.controls_card.grid(row=0, column=1, sticky="nsew", pady=(0, 8))
+        self.curves_card.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
+        self.profiles_card.grid(row=1, column=1, sticky="nsew")
 
     # -- sensors card -----------------------------------------------------
     def _build_sensors_card(self, parent):
@@ -430,67 +436,74 @@ class FanctlApp:
 
     # -- curve card -----------------------------------------------------
     def _build_curves_card(self, parent):
-        # Fixed minimum size, chosen by hand via the debug overlay: text +
-        # buttons in a left column, the graph beside them on the right.
-        card = tk.Frame(parent, bg=CARD, width=500, height=185)
-        card.grid_propagate(False)
-        card.grid_columnconfigure(1, weight=1)
-        # Row 1 (holding the left column + the canvas) absorbs any extra
-        # height the card gets stretched to (see sticky="nsew" in
-        # _apply_layout) — without this, that slack just sits unclaimed
-        # below everything instead of the canvas actually centering in it.
-        card.grid_rowconfigure(1, weight=1)
+        # Fixed minimum size, chosen by hand via the debug overlay. Just the
+        # graph now — profile tabs and Save/Delete moved to their own
+        # dedicated Profiles card (see _build_profiles_card) so this card
+        # only needs to be as wide as the canvas itself.
+        card = tk.Frame(parent, bg=CARD, width=230, height=210)
+        card.pack_propagate(False)
 
-        tk.Label(card, text="Fan Curve", bg=CARD, fg=FG,
-                 font=("Sans", 12, "bold"), anchor="w").grid(
-            row=0, column=0, sticky="w", padx=12, pady=(12, 2))
-        self.curve_onoff_lbl = tk.Label(card, text="OFF", bg=CARD, fg=DANGER,
+        header = tk.Frame(card, bg=CARD)
+        header.pack(fill="x", padx=12, pady=(12, 2))
+        tk.Label(header, text="Fan Curve", bg=CARD, fg=FG,
+                 font=("Sans", 12, "bold")).pack(side="left")
+        self.curve_onoff_lbl = tk.Label(header, text="OFF", bg=CARD, fg=DANGER,
                                         font=("Sans", 9, "bold"))
-        self.curve_onoff_lbl.grid(row=0, column=1, sticky="e", padx=12, pady=(12, 2))
-
-        left = tk.Frame(card, bg=CARD)
-        left.grid(row=1, column=0, sticky="new", padx=12, pady=(2, 12))
-
-        tabs_row = tk.Frame(left, bg=CARD)
-        # No fill="x" here on purpose: this row only claims the width its own
-        # children need (profile tabs + Delete), so Delete sits right next to
-        # the tabs it controls instead of being stretched far away from them.
-        tabs_row.pack(anchor="w", pady=(0, 4))
-        self.tabs_frame = tk.Frame(tabs_row, bg=CARD)
-        self.tabs_frame.pack(side="left")
-        self.delete_btn = tk.Button(tabs_row, text="Delete", relief="flat", bd=0,
-                                    cursor="hand2", command=self._delete_profile,
-                                    bg=TROUGH, fg=DANGER, activebackground=TROUGH,
-                                    padx=8)
-        self.delete_btn.pack(side="left", padx=(4, 0))
-
-        save_row = tk.Frame(left, bg=CARD)
-        save_row.pack(anchor="w", pady=(0, 4))
-        self.save_btn = tk.Button(save_row, text="Save", relief="flat", bd=0,
-                                  cursor="hand2", command=self._save_curve,
-                                  bg=TROUGH, fg=FG, activebackground=TROUGH, padx=10)
-        self.save_btn.pack(side="left")
-        self.dirty_lbl = tk.Label(save_row, text="", bg=CARD, fg=MUTED,
-                                  font=("Sans", 8))
-        self.dirty_lbl.pack(side="left", padx=(8, 0))
-
-        self.curve_status_lbl = tk.Label(left, text="Not active", bg=CARD,
-                                         fg=MUTED, font=("Sans", 9), anchor="w",
-                                         justify="left", wraplength=210)
-        self.curve_status_lbl.pack(anchor="w")
+        self.curve_onoff_lbl.pack(side="right")
 
         self.curve_canvas = tk.Canvas(card, width=CV_W, height=CV_H, bg=CARD,
                                       highlightthickness=0)
-        # No sticky here on purpose: grid centers a widget within its cell by
-        # default, so the graph stays vertically centered in its column even
-        # when the card is stretched taller than its minimum (sticky="n"
-        # used to pin it to the top instead, which read as "a bit low"
-        # relative to the row's actual available height).
-        self.curve_canvas.grid(row=1, column=1, padx=12, pady=(2, 12))
+        self.curve_canvas.pack(pady=(6, 6))
         self.curve_canvas.bind("<ButtonPress-1>", self._on_canvas_press)
         self.curve_canvas.bind("<B1-Motion>", self._on_canvas_drag)
         self.curve_canvas.bind("<ButtonRelease-1>", self._on_canvas_release)
         self.curve_canvas.bind("<Double-Button-1>", self._on_canvas_double)
+
+        self.curve_status_lbl = tk.Label(card, text="Not active", bg=CARD,
+                                         fg=MUTED, font=("Sans", 9), anchor="w",
+                                         justify="left", wraplength=206)
+        self.curve_status_lbl.pack(fill="x", padx=12, pady=(0, 10))
+
+        return card
+
+    # -- profiles card ----------------------------------------------------
+    def _build_profiles_card(self, parent):
+        # Fixed minimum size, chosen by hand via the debug overlay: a
+        # wrapping grid of up to 8 profile tabs + "+", then Save/Delete and
+        # status text below. Matches controls_card's width so the two
+        # columns line up top and bottom.
+        card = tk.Frame(parent, bg=CARD, width=270, height=210)
+        card.pack_propagate(False)
+
+        tk.Label(card, text="Profiles", bg=CARD, fg=FG,
+                 font=("Sans", 12, "bold"), anchor="w").pack(
+            fill="x", padx=12, pady=(12, 4))
+
+        self.tabs_frame = tk.Frame(card, bg=CARD)
+        self.tabs_frame.pack(fill="x", padx=12)
+
+        action_row = tk.Frame(card, bg=CARD)
+        action_row.pack(fill="x", padx=12, pady=(8, 2))
+        self.save_btn = tk.Button(action_row, text="Save", relief="flat", bd=0,
+                                  cursor="hand2", command=self._save_profile,
+                                  bg=TROUGH, fg=FG, activebackground=TROUGH, padx=10)
+        self.save_btn.pack(side="left")
+        self.delete_btn = tk.Button(action_row, text="Delete", relief="flat", bd=0,
+                                    cursor="hand2", command=self._delete_profile,
+                                    bg=TROUGH, fg=DANGER, activebackground=TROUGH,
+                                    padx=8)
+        self.delete_btn.pack(side="left", padx=(6, 0))
+        self.dirty_lbl = tk.Label(action_row, text="", bg=CARD, fg=MUTED,
+                                  font=("Sans", 8))
+        self.dirty_lbl.pack(side="left", padx=(8, 0))
+
+        # A profile is a full preset (curve + CPU turbo %), not just a curve
+        # — this shows the turbo % that'll be re-applied when this profile is
+        # selected, or that Save is about to attach to it.
+        self.profile_turbo_lbl = tk.Label(card, text="", bg=CARD, fg=MUTED,
+                                          font=("Sans", 8), anchor="w",
+                                          justify="left", wraplength=246)
+        self.profile_turbo_lbl.pack(fill="x", padx=12, pady=(4, 0))
 
         return card
 
@@ -628,23 +641,33 @@ class FanctlApp:
         self._update_curve_controls_state()
 
     # -- profile management ---------------------------------------------
+    TABS_COLS = 3  # up to 8 profiles + "+" wrap into this many columns
+
     def _rebuild_profile_tabs(self):
         for w in self.tabs_frame.winfo_children():
             w.destroy()
+        cols = self.TABS_COLS
+        for c in range(cols):
+            self.tabs_frame.grid_columnconfigure(c, weight=1)
+        i = 0
         for i, prof in enumerate(self.profiles):
             active = prof["id"] == self.selected_id
             b = tk.Button(self.tabs_frame, text=prof["name"], relief="flat", bd=0,
-                         cursor="hand2",
+                         cursor="hand2", font=("Sans", 8),
                          command=lambda pid=prof["id"]: self._select_profile(pid),
                          bg=ACCENT if active else TROUGH,
                          fg="white" if active else FG,
-                         activebackground=ACCENT if active else TROUGH, padx=8)
-            b.pack(side="left", padx=(0 if i == 0 else 4, 0))
+                         activebackground=ACCENT if active else TROUGH, padx=4, pady=3)
+            row, col = divmod(i, cols)
+            b.grid(row=row, column=col, sticky="ew",
+                  padx=(0, 4) if col == 0 else 0, pady=(0, 4))
         if len(self.profiles) < curves.MAX_PROFILES:
+            row, col = divmod(len(self.profiles), cols)
             plus = tk.Button(self.tabs_frame, text="+", relief="flat", bd=0,
-                             width=2, cursor="hand2", command=self._create_profile,
+                             cursor="hand2", command=self._create_profile,
                              bg=TROUGH, fg=OK, activebackground=TROUGH)
-            plus.pack(side="left", padx=(4, 0))
+            plus.grid(row=row, column=col, sticky="ew",
+                     padx=(0, 4) if col == 0 else 0, pady=(0, 4))
 
     def _persist_profiles(self):
         curves.save({"profiles": self.profiles, "selected_id": self.selected_id})
@@ -658,16 +681,51 @@ class FanctlApp:
         self._rebuild_profile_tabs()
         self._redraw_curve()
         self._update_curve_controls_state()
+        self._update_profile_turbo_label()
         self._persist_profiles()  # remember which tab was open, for next launch
         self._push_live_curve()
+        self._apply_profile_turbo(profile_id)
+
+    def _profile(self, profile_id):
+        return next((p for p in self.profiles if p["id"] == profile_id), None)
+
+    def _apply_profile_turbo(self, profile_id):
+        """A profile is a full preset, not just a curve — re-apply the turbo
+        % saved alongside it, live, the moment it's selected. Independent of
+        fan mode/curve_active on purpose: turbo isn't gated by fan mode
+        anywhere else in this app either, so a profile switch shouldn't be
+        the one place that's inconsistent.
+        """
+        if not self.helper.authenticated:
+            return
+        prof = self._profile(profile_id)
+        if prof is None or prof.get("turbo_pct") is None:
+            return
+        self.turbo_status_lbl.configure(text="applying…", fg=MUTED)
+        self.helper.send("turbo", prof["turbo_pct"], self._mk_cb(
+            on_ok=self._after_turbo_ok,
+            on_err=lambda m: self.turbo_status_lbl.configure(text=m, fg=DANGER)))
+
+    def _update_profile_turbo_label(self):
+        prof = self._profile(self.selected_id)
+        turbo_pct = prof.get("turbo_pct") if prof else None
+        if turbo_pct is None:
+            self.profile_turbo_lbl.configure(
+                text="No turbo % attached — Save to attach the current one.")
+        else:
+            self.profile_turbo_lbl.configure(
+                text="Turbo: %s (applied on select)" % self._fmt_turbo(turbo_pct))
 
     def _create_profile(self):
         pid = curves.new_profile_id(self.profiles)
         name = "Profile %d" % (len(self.profiles) + 1)
         # New profiles start at the minimum possible curve (DEFAULT_CURVE
-        # traces the safety floor exactly) — never lower, only ever raised.
+        # traces the safety floor exactly) — never lower, only ever raised —
+        # and with no turbo % attached, so creating one never changes turbo
+        # out from under you; Save attaches whatever's on the slider then.
         self.profiles.append({"id": pid, "name": name,
-                              "points": [list(pt) for pt in curves.DEFAULT_CURVE]})
+                              "points": [list(pt) for pt in curves.DEFAULT_CURVE],
+                              "turbo_pct": None})
         self._persist_profiles()
         self._select_profile(pid)
 
@@ -685,21 +743,30 @@ class FanctlApp:
             self._rebuild_profile_tabs()
             self._redraw_curve()
             self._update_curve_controls_state()
+            self._update_profile_turbo_label()
             if self.curve_active:
                 # Nothing left for Manual mode to follow — fall back to Auto
                 # rather than leave the fan pinned at a stale duty cycle.
                 self._set_fan(core.FAN_FIRMWARE)
 
-    def _save_curve(self):
+    def _save_profile(self):
+        """Persist the curve being edited AND the turbo % currently on the
+        slider into the selected profile — a profile is a full preset (see
+        curves.py's docstring), not just a curve, so Save captures both
+        halves of "this curve + this turbo %" as one saved combo.
+        """
         if self.selected_id is None:
             return
+        turbo_pct = int(float(self.slider.get()))
         for p in self.profiles:
             if p["id"] == self.selected_id:
                 p["points"] = [list(pt) for pt in self.editing_points]
+                p["turbo_pct"] = turbo_pct
                 break
         self._persist_profiles()
         self._dirty = False
         self.dirty_lbl.configure(text="saved ✓", fg=OK)
+        self._update_profile_turbo_label()
 
     def _update_curve_controls_state(self):
         has_profile = self.selected_id is not None

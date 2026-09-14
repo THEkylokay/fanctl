@@ -17,13 +17,19 @@ Start the app, authenticate once, then use:
   - `2` **Auto** — firmware-controlled (default; has a known bug on this
     hardware — see "Why a custom curve" below)
 - **Fan Curve** — a fully custom temperature → fan-speed curve, editable by
-  clicking/dragging points on a graph (40–90 °C), with up to **3 saved
+  clicking/dragging points on a graph (40–90 °C), with up to **8 saved
   profiles**. It only drives the fan while **Manual** is selected (an ON/OFF
   badge on the panel shows this) — switching to Maximum Effort or Auto
   disengages it instantly, and every edit (drag, delete, switch profile)
   applies live, no extra button to click. Driven by whichever sensor is
   hottest right now (CPU, GPU, NVMe, board) — see "How it works" for why
   there's one curve rather than one per component.
+- **Profiles are full presets, not just curves** — each one also remembers
+  the CPU turbo % that goes with it, so e.g. "50% turbo + this curve" is one
+  saved combo. Selecting a profile re-applies both its curve and its turbo %
+  live; the turbo % applies regardless of fan mode (turbo isn't gated by
+  Manual the way the curve is). A brand new profile has no turbo % attached
+  until you hit Save.
 - **CPU turbo** — a vertical slider from **100 % (top)** down to **0 (bottom)**,
   where **0 fully disables Intel Turbo Boost** (not just a low cap)
 - **Fan mode and turbo are remembered** — whatever you last set is saved
@@ -77,12 +83,20 @@ one case where the app overrides your own settings without asking.
 
 ## Fan Curve profiles
 
-Up to 3 profiles, saved to `~/.config/fanctl/profiles.json`. There is no
-default profile — create the first one yourself with the **+** button. Editing
-a curve (drag a point, double-click to remove one) always works, in any fan
-mode; it only *applies to the fan* while **Manual** is selected. A separate
-**Save** button persists your edits to disk for next time — editing and saving
-are independent, so you can tweak and preview live without committing yet.
+Up to 8 profiles, saved to `~/.config/fanctl/profiles.json`. There is no
+default profile — create the first one yourself with the **+** button in the
+**Profiles** panel. Editing a curve (drag a point, double-click to remove one)
+always works, in any fan mode; it only *applies to the fan* while **Manual**
+is selected. A separate **Save** button persists your edits to disk for next
+time — editing and saving are independent, so you can tweak and preview live
+without committing yet.
+
+Each profile is a full preset, not just a curve — **Save** also captures
+whatever CPU turbo % is currently on the slider into that profile. Selecting
+a profile later re-applies both together: its curve (once Manual is
+selected) and its turbo % (applied immediately, regardless of fan mode). A
+profile with no turbo % attached yet (new, never saved) leaves turbo alone
+when selected.
 
 **90 °C always means 100 %.** That anchor point is fixed and cannot be edited
 or removed — it's a hard ceiling, not a suggestion. The coldest point on the

@@ -20,9 +20,17 @@ but this hardware has exactly one PWM channel driving both fans together (no
 per-fan control exists at all — confirmed directly: only pwm1/pwm1_enable
 exist, there is no pwm2), so two curves could never actually behave
 independently; a single "whatever's hottest" curve gives the same real-world
-result with a much simpler UI. Up to 3 saved profiles; there is no default —
+result with a much simpler UI. Up to 8 saved profiles; there is no default —
 it starts empty, and a newly created profile starts at DEFAULT_CURVE (which
 exactly traces the floor).
+
+A profile is a full preset, not just a curve: it also carries the CPU turbo
+% that goes with it (``turbo_pct``, an int 0-100, or None if this profile
+has no turbo setting attached). Selecting a profile re-applies that turbo %
+live alongside its curve, e.g. "this curve + 50% turbo" as one saved combo —
+turbo isn't gated by fan mode the way the curve is, so it applies regardless
+of whether Manual is currently selected. A brand new profile starts with
+``turbo_pct: None`` (no turbo change on selection) until explicitly saved.
 
 Profiles are stored per-user (no root needed) at ~/.config/fanctl/profiles.json.
 """
@@ -33,7 +41,7 @@ import shutil
 
 MIN_TEMP = 40
 MAX_TEMP = 90
-MAX_PROFILES = 3
+MAX_PROFILES = 8
 
 # The minimum possible curve, as a set of connected points (not a step
 # function) — below this, the curve editor and evaluate() both refuse to go.
@@ -144,6 +152,20 @@ def _read_json(path):
         return None
 
 
+def _parse_turbo_pct(p):
+    """Best-effort read of a profile's optional turbo_pct: an int 0-100, or
+    None if absent/invalid — never raises, since a malformed value here
+    shouldn't sink the whole profile the way a bad point would."""
+    v = p.get("turbo_pct") if isinstance(p, dict) else None
+    if v is None:
+        return None
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return None
+    return v if 0 <= v <= 100 else None
+
+
 def _parse_single_store(data):
     """Parse the current {"profiles": [...], "selected_id": ...} shape."""
     raw_profiles = data.get("profiles") if isinstance(data, dict) else None
@@ -155,6 +177,7 @@ def _parse_single_store(data):
                     "id": str(p["id"]),
                     "name": str(p["name"]),
                     "points": [[int(t), int(pct)] for t, pct in p["points"]],
+                    "turbo_pct": _parse_turbo_pct(p),
                 })
             except (KeyError, TypeError, ValueError):
                 continue

@@ -1,0 +1,100 @@
+# Changelog
+
+All notable changes to fanctl, in reverse-chronological order (newest first).
+
+## 3.0.3
+
+- **Profiles are now full presets, not just curves**: each profile also
+  carries a CPU turbo %, saved and re-applied together with its curve.
+  Selecting a profile re-applies its turbo % live regardless of fan mode;
+  Save captures whatever's currently on the turbo slider into the selected
+  profile.
+- Raised the profile limit from 3 to **8**.
+- New dedicated **Profiles** panel (tabs, +, Save, Delete) split out of the
+  Fan Curve panel, which now holds only the graph. Layout is a 2x2 grid:
+  Temperatures | Fan mode on top, Fan Curve | Profiles below.
+
+## 3.0.2
+
+Patch: persistence, so the app remembers what you set instead of quietly
+reverting to kernel defaults on every reboot.
+
+- Fan mode and CPU turbo % are auto-saved on every change (no button to
+  click) and re-applied automatically the next time fanctl starts, including
+  after a reboot — the `hp` hwmon / `intel_pstate` settings fanctl controls
+  are volatile and reset to their own defaults (Auto, full turbo boost) on
+  every boot otherwise. Stored in `~/.config/fanctl/settings.json`.
+- Fan curve profiles are similarly stored resiliently in
+  `~/.config/fanctl/profiles.json`: every save keeps one rolling `.bak`
+  backup, and the loader recognizes and migrates older on-disk shapes
+  (including the short-lived two-curve CPU/GPU format from mid-development)
+  instead of ever silently discarding a saved profile.
+- Both `settings.json` and `profiles.json` live under `~/.config`, untouched
+  by installing or upgrading the `.deb`, since packages never touch a user's
+  home directory.
+- Curve output smoothing, so the fan doesn't twitch on brief temperature
+  spikes: the input temperature is a 3-second rolling average, the output
+  percentage rises immediately but only drops over up to 5 seconds, and a
+  flat +2% margin is added on top of whatever the curve computes (capped at
+  100%). The emergency 90 °C stress override deliberately bypasses all of
+  this and reacts instantly.
+
+## 3.0.1
+
+Patch: layout fixes.
+
+- Fixed the window/section minimum-size handling so every fan-mode button,
+  the curve graph, and the sensor list all stay visible instead of clipping
+  when the window is resized down.
+- Made the whole window genuinely responsive to resizing rather than
+  assuming a single fixed size.
+
+## 3.0 (V3)
+
+- Added the **Fan Curve** section at the bottom of the window: a fully
+  custom temperature → fan-speed curve, editable by dragging points on a
+  graph (40–90 °C), driven live by whichever sensor reads hottest (CPU
+  package, CPU max core, GPU, NVMe, board).
+- Up to 3 saved curve profiles (tabs + a **+** button to add one), each
+  editable independently; switching profiles or dragging a point applies
+  live whenever Manual mode is selected — no separate Apply button.
+- A hard floor curve the editor and evaluation logic both enforce — you can
+  always raise a point, never drag it below the floor — and a fixed,
+  non-editable anchor pinning 90 °C to 100%, so the curve is always a real
+  safety ceiling rather than a suggestion.
+- The coldest point on any curve is pinned to exactly 40 °C (vertical-drag
+  only, non-deletable), so the curve always reaches the left edge of the
+  graph with no undefined gap below it.
+- Added the emergency **stress override**: if any sensor hits 90 °C while a
+  fan reads 0 RPM (a real firmware EC bug in Auto mode that can leave the
+  fans stalled for a minute or more after regaining control), fanctl forces
+  Manual mode at 100% immediately, overriding whatever mode or curve was
+  selected — the one case where the app overrides the user's own settings
+  without asking.
+- Confirmed by direct hardware testing that this laptop exposes exactly one
+  PWM channel (`pwm1`) — no `pwm2`, no independent per-fan control — so
+  there's a single shared curve rather than one per component.
+
+## 2.0 (V2)
+
+- Added **Manual** as a real entry in the Fan mode section, alongside the
+  existing Maximum Effort / Auto toggle (this is what the Fan Curve section
+  added in V3 actually drives).
+- Added a new **Temperatures** section to the left of Fan mode, showing live
+  CPU package/core, GPU, NVMe, and board temperatures plus both fan RPMs —
+  read straight from the kernel `hwmon` interface, the same source `psensor`
+  uses, so psensor doesn't need to be installed or running.
+
+## 1.0 (V1)
+
+- First GUI release, replacing the old CLI-only bash script. A single Fan
+  mode control that could only toggle between `0` (Maximum Effort, fans
+  locked at full blast) and `2` (Auto, firmware-controlled).
+- Authenticate once via `pkexec` to a long-lived privileged helper process;
+  every click after that applies instantly for the rest of the session with
+  no further password prompts.
+- CPU turbo control via a vertical slider (100% down to 0), where 0 fully
+  disables Intel Turbo Boost (`no_turbo`) rather than just capping
+  `max_perf_pct` to a low value.
+- Packaged as an installable `.deb` (`build-deb.sh`) in addition to the
+  source-install fallback (`install.sh`).

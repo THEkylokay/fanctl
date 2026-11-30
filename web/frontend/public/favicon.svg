@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <rect width="128" height="128" rx="26" fill="#1e1f2b"/>
+  <g transform="translate(64,64)" fill="#5b8cff">
+    <g id="b">
+      <path d="M0,-8 C 20,-40 44,-40 40,-14 C 36,-2 14,-2 0,-8 Z"/>
+    </g>
+    <use href="#b" transform="rotate(120)"/>
+    <use href="#b" transform="rotate(240)"/>
+    <circle r="9" fill="#e8e9f2"/>
+  </g>
+</svg>

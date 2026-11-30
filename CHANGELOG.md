@@ -2,6 +2,19 @@
 
 All notable changes to fanctl, in reverse-chronological order (newest first).
 
+## 3.1.0
+
+- **Smooth fan curves**: the profile curve and the safety floor are now monotone
+  cubics (no more polygons / cliff at 84→85 °C). Same maths in the desktop app,
+  the web server and the browser editor.
+- **Boost-dependent floor**: strict floor with CPU boost on (50 % at 85 °C),
+  lower floor with boost off (about 25 % at 85 °C, 30 % at 86 °C). 85–89 °C is
+  a progressive ramp; only 90 °C = 100 %.
+- Web: editable **points table** under the profiles, **30-point cap**
+  (UI, API and normalisation).
+- Web: **GPU clock cap** slider (`nvidia-smi -lgc`, re-asserted every 30 s while
+  the GPU is awake). The GPU power limit is locked by this laptop's firmware.
+
 ## 3.0.3
 
 - **Profiles are now full presets, not just curves**: each profile also
@@ -13,6 +26,7 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 - New dedicated **Profiles** panel (tabs, +, Save, Delete) split out of the
   Fan Curve panel, which now holds only the graph. Layout is a 2x2 grid:
   Temperatures | Fan mode on top, Fan Curve | Profiles below.
+- Profiles can be renamed: select one, then use the **Rename** button.
 
 ## 3.0.2
 

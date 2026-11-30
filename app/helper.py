@@ -35,6 +35,11 @@ _curve_engaged = False
 
 def apply(op, arg):
     """Perform the validated writes for one command, or raise ValueError/OSError."""
+    if op == "power_mode":
+        # Not a sysfs write — goes through power-profiles-daemon's D-Bus API
+        # instead (see core.set_power_mode's docstring for why).
+        core.set_power_mode(arg)
+        return
     for path, value in core.plan_writes(op, arg):
         with open(path, "w") as f:
             f.write(value + "\n")

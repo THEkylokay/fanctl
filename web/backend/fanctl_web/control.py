@@ -1,0 +1,788 @@
+"""Hardware control: the web equivalent of gui.py's FanctlApp + helper.py.
+
+There is no privilege-separation dance here (no pkexec, no root helper
+subprocess) because the whole point of the container is to run as root with
+the relevant sysfs paths bind-mounted in (see ../../docker-compose.yml) — the
+"privileged helper" pattern in the desktop app exists specifically to avoid
+running a whole Tk GUI as root, which doesn't apply to a headless container.
+
+This module otherwise ports the exact same live-curve logic as gui.py
+(smoothing, release easing, the +2% margin, the 90C/0RPM stress override) so
+the web app's fan behaviour matches the desktop app's, tick for tick. Only
+one FanController exists per process; api.py creates it once at startup.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+
+from . import fanctl_core  # noqa: F401  (sets up sys.path, see that module)
+import core
+import curves
+import sensors
+import settings
+
+log = logging.getLogger("fanctl_web.control")
+
+TICK_SECONDS = 1.0
+TEMP_SMOOTHING_WINDOW_S = 3.0
+FAN_RELEASE_SECONDS = 5.0
+FAN_SPEED_MARGIN_PCT = 2
+STRESS_C = 90
+
+# Stuck-fan auto-recovery (see core.unstick_fan): how long the real duty
+# readback has to keep disagreeing with what we last told it to be before
+# this counts as "the EC stopped listening" rather than normal lag, and how
+# long to wait between automatic recovery attempts so a genuinely unfixable
+# problem doesn't turn into a tight retry loop hammering the power profile.
+STUCK_TOLERANCE_PCT = 5
+STUCK_CONFIRM_SECONDS = 8.0
+UNSTICK_COOLDOWN_SECONDS = 60.0
+UNSTICK_MAX_ATTEMPTS = 3
+
+
+NIGHT_PROFILE_NAME = "night mode"
+ERROR_TTL_SECONDS = 60.0
+
+
+class ControlError(Exception):
+    """Raised for any rejected command — message is safe to show the user."""
+
+
+class FanController:
+    def __init__(self) -> None:
+        store = curves.load()
+        self.profiles: list[dict] = store["profiles"]
+        self.selected_id: str | None = store["selected_id"]
+        if self.selected_id not in {p["id"] for p in self.profiles}:
+            self.selected_id = self.profiles[0]["id"] if self.profiles else None
+
+        self.curve_active = False
+        self._boost = True  # CPU boost on? (set from hardware every tick)
+        self._gpu_cap: int | None = settings.load()["gpu_clock_cap"]  # MHz, None = no cap
+        self._gpu_cap_at = 0.0  # monotonic time of the last (re)application
+        self._stress_override = False
+        self._last_applied_pct: int | None = None
+        self._temp_history: list[tuple[float, float]] = []
+        self._eased_pct: float | None = None
+        self._eased_at: float | None = None
+        self._curve_text = "Not active"
+        self._err_text: str | None = None
+        self._err_at = 0.0
+
+        self._stuck_since: float | None = None
+        self._last_unstick_attempt: float | None = None
+        self._unstick_attempts = 0
+
+        saved_night = settings.load()["night_mode"]
+        self._night_mode_active = bool(saved_night and saved_night.get("active"))
+
+        self._lock = asyncio.Lock()
+        self._display_lock = asyncio.Lock()
+        self._task: asyncio.Task | None = None
+        self._on_tick = None  # optional callback(snapshot) set by api.py for SSE
+
+    # A recorded problem is only worth showing while it's recent: the UI has
+    # no way to dismiss one, and a stale "écrans : ..." from an hour ago would
+    # read as if something were still broken.
+    @property
+    def _last_error(self) -> str | None:
+        if self._err_text and time.monotonic() - self._err_at < ERROR_TTL_SECONDS:
+            return self._err_text
+        return None
+
+    @_last_error.setter
+    def _last_error(self, value: str | None) -> None:
+        self._err_text = value
+        self._err_at = time.monotonic() if value else 0.0
+
+    # -- lifecycle --------------------------------------------------------
+    def start(self, on_tick=None) -> None:
+        self._on_tick = on_tick
+        self._apply_startup_settings()
+        self._task = asyncio.create_task(self._tick_loop())
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+
+    def _apply_startup_settings(self) -> None:
+        """Re-apply whatever was last chosen, same reasoning as gui.py's
+        _restore_startup_settings: the kernel driver settings this app
+        controls reset to their own defaults on every boot/container start."""
+        saved = settings.load()
+        if saved["turbo_pct"] is not None:
+            self._write("turbo", saved["turbo_pct"])
+        if saved["power_mode"] is not None:
+            self._write("power_mode", saved["power_mode"])
+        if saved["fan_mode"] == core.FAN_CURVE:
+            self.curve_active = True
+        elif saved["fan_mode"] is not None:
+            self._write("fan", saved["fan_mode"])
+
+    # -- low-level write ----------------------------------------------------
+    def _write(self, op: str, arg) -> None:
+        """Synchronous; only ever called while holding self._lock (or at
+        single-threaded startup, before the tick loop exists)."""
+        if op == "power_mode":
+            # Not a sysfs write — goes through power-profiles-daemon's D-Bus
+            # API instead (see core.set_power_mode's docstring for why).
+            try:
+                core.set_power_mode(arg)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from exc
+            return
+        try:
+            writes = core.plan_writes(op, arg)
+        except ValueError as exc:
+            raise ControlError(str(exc)) from exc
+        for path, value in writes:
+            try:
+                with open(path, "w") as f:
+                    f.write(value + "\n")
+            except OSError as exc:
+                raise ControlError("%s: %s" % (path, exc)) from exc
+
+    async def _apply(self, op: str, arg) -> None:
+        async with self._lock:
+            self._write(op, arg)
+
+    # -- profile lookups ------------------------------------------------------
+    def _profile(self, profile_id) -> dict | None:
+        return next((p for p in self.profiles if p["id"] == profile_id), None)
+
+    def _persist_profiles(self) -> None:
+        curves.save({"profiles": self.profiles, "selected_id": self.selected_id})
+
+    # -- public commands (mirror gui.py's _set_fan / _on_slider_release / ...) --
+    async def set_fan_mode(self, mode: int) -> None:
+        if mode not in (core.FAN_MAX_EFFORT, core.FAN_CURVE, core.FAN_FIRMWARE):
+            raise ControlError("fan mode must be 0, 1, or 2")
+        if mode == core.FAN_CURVE:
+            if not self._profile(self.selected_id) or not self._profile(self.selected_id)["points"]:
+                raise ControlError("select a profile with a curve first")
+            self.curve_active = True
+            self._stress_override = False
+            self._last_applied_pct = None
+            self._temp_history = []
+            self._eased_pct = None
+            self._eased_at = None
+            settings.save(fan_mode=mode)
+            await self._drive_curve()  # push an immediate value, don't wait for the next tick
+            return
+        self.curve_active = False
+        self._stress_override = False
+        self._curve_text = "Not active"
+        settings.save(fan_mode=mode)
+        await self._apply("fan", mode)
+
+    async def set_turbo(self, pct: int) -> None:
+        if not isinstance(pct, int) or not 0 <= pct <= 100:
+            raise ControlError("turbo must be an integer 0-100")
+        await self._apply("turbo", pct)
+        settings.save(turbo_pct=pct)
+
+    async def set_gpu_clock(self, mhz) -> None:
+        """Cap the GPU's graphics clock (MHz) or remove the cap (None / 0)."""
+        mhz = None if mhz in (None, 0) else mhz
+        if mhz is not None and (isinstance(mhz, bool) or not isinstance(mhz, int)
+                                or not core.GPU_CLOCK_MIN_MHZ <= mhz <= core.GPU_CLOCK_MAX_MHZ):
+            raise ControlError("gpu clock must be %d-%d MHz or null"
+                               % (core.GPU_CLOCK_MIN_MHZ, core.GPU_CLOCK_MAX_MHZ))
+        async with self._lock:
+            try:
+                await asyncio.to_thread(core.set_gpu_clock_cap, mhz)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from exc
+        self._gpu_cap = mhz
+        self._gpu_cap_at = time.monotonic()
+        settings.save(gpu_clock_cap=mhz)
+
+    async def _keep_gpu_cap(self, now: float) -> None:
+        """The driver drops a clock lock whenever it unloads (GPU powered down,
+        no client), so while a cap is wanted re-assert it every 30 s — but only
+        while the GPU is already awake: never wake it just for this."""
+        if self._gpu_cap is None or now - self._gpu_cap_at < 30:
+            return
+        self._gpu_cap_at = now
+        gpu = await asyncio.to_thread(sensors._gpu)
+        if not gpu or gpu[0] != "active":
+            return
+        try:
+            await asyncio.to_thread(core.set_gpu_clock_cap, self._gpu_cap)
+        except ValueError as exc:
+            self._last_error = "GPU : %s" % exc
+
+    async def set_power_mode(self, mode: str) -> None:
+        if mode not in core.POWER_MODES:
+            raise ControlError("power mode must be one of: %s" % ", ".join(core.POWER_MODES))
+        await self._apply("power_mode", mode)
+        settings.save(power_mode=mode)
+
+    async def _soft(self, label: str, coro) -> None:
+        """Run one optional part of selecting a profile; a failure in it is
+        reported but never stops the rest of the profile from applying."""
+        try:
+            await coro
+        except ControlError as exc:
+            self._last_error = "%s : %s" % (label, exc)
+
+    async def select_profile(self, profile_id: str, *, skip_night: bool = False) -> None:
+        prof = self._profile(profile_id)
+        if prof is None:
+            raise ControlError("no such profile")
+        self.selected_id = profile_id
+        self._persist_profiles()
+        if prof.get("turbo_pct") is not None:
+            await self._apply("turbo", prof["turbo_pct"])
+            settings.save(turbo_pct=prof["turbo_pct"])
+        if prof.get("power_mode") is not None:
+            await self._apply("power_mode", prof["power_mode"])
+            settings.save(power_mode=prof["power_mode"])
+        if prof.get("sleep_blocked") is not None:
+            await self._soft("Veille", self.set_sleep_blocked(prof["sleep_blocked"]))
+        if prof.get("auto_lock_enabled") is not None:
+            await self._soft("Verrouillage auto", self.set_auto_lock(prof["auto_lock_enabled"]))
+        if not skip_night:
+            nm = prof.get("night_mode")
+            if nm is True and not self._night_mode_active:
+                await self._soft("Mode nuit", self._night_enter_plain())
+            elif nm is False and self._night_mode_active:
+                await self._soft("Mode jour", self._night_exit())
+        # After the night handling on purpose: a profile's own explicit
+        # screens/brightness win over the generic night preset.
+        if prof.get("displays") is not None:
+            await self._soft("Écrans", self._apply_enabled(prof["displays"]))
+        if prof.get("brightness") is not None:
+            await self._soft("Luminosité", self.set_brightness(prof["brightness"], only_if_changed=True))
+        if self.curve_active:
+            self._last_applied_pct = None  # force a fresh write for the new curve
+            await self._drive_curve()
+
+    async def create_profile(self) -> dict:
+        if len(self.profiles) >= curves.MAX_PROFILES:
+            raise ControlError("maximum of %d profiles" % curves.MAX_PROFILES)
+        pid = curves.new_profile_id(self.profiles)
+        prof = {"id": pid, "name": "Profile %d" % (len(self.profiles) + 1),
+                "points": [list(pt) for pt in curves.DEFAULT_CURVE],
+                "turbo_pct": None, "power_mode": None,
+                "sleep_blocked": None, "auto_lock_enabled": None,
+                "brightness": None, "displays": None, "night_mode": None}
+        self.profiles.append(prof)
+        self.selected_id = pid
+        self._persist_profiles()
+        return prof
+
+    @staticmethod
+    def _validate_attachment(key: str, value):
+        """Normalized value for one attachable setting, or ControlError. None
+        always means "detach" (this profile stops touching that setting)."""
+        if value is None:
+            return None
+        if key == "turbo_pct":
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
+                raise ControlError("turbo_pct must be an integer 0-100 or null")
+        elif key == "power_mode":
+            if value not in core.POWER_MODES:
+                raise ControlError("power_mode must be one of: %s" % ", ".join(core.POWER_MODES))
+        elif key in ("sleep_blocked", "auto_lock_enabled", "night_mode"):
+            if not isinstance(value, bool):
+                raise ControlError("%s must be a boolean or null" % key)
+        elif key == "brightness":
+            if isinstance(value, bool) or not isinstance(value, int) or not core.MIN_BRIGHTNESS_PCT <= value <= 100:
+                raise ControlError("brightness must be an integer %d-100 or null" % core.MIN_BRIGHTNESS_PCT)
+        elif key == "displays":
+            if not isinstance(value, list) or not value or not all(isinstance(c, str) and c for c in value):
+                raise ControlError("displays must be a non-empty list of connector names or null")
+        return value
+
+    ATTACHABLE = ("turbo_pct", "power_mode", "sleep_blocked", "auto_lock_enabled",
+                  "brightness", "displays", "night_mode")
+
+    async def _capture_system(self, prof: dict) -> dict:
+        """What "Enregistrer" attaches to a profile: every system setting as
+        it is RIGHT NOW (read live from the machine, not from what the browser
+        thinks). Saving a daytime profile while night mode happens to be on
+        captures the pre-night screens/brightness instead, so night mode can't
+        leak into a profile that isn't the night one."""
+        hw = await asyncio.to_thread(core.read_state)
+        out = {
+            "turbo_pct": hw.get("turbo_value"),
+            "power_mode": hw.get("power_mode") if hw.get("power_mode") in core.POWER_MODES else None,
+            "sleep_blocked": hw.get("sleep_blocked"),
+            "auto_lock_enabled": hw.get("auto_lock_enabled"),
+            "brightness": hw.get("brightness"),
+            "night_mode": self._night_mode_active,
+        }
+        mons = await asyncio.to_thread(core.get_displays)
+        out["displays"] = [m["connector"] for m in mons if m["enabled"]] if mons else None
+        is_night_profile = prof["name"].strip().lower() == NIGHT_PROFILE_NAME
+        saved = settings.load()["night_mode"]
+        if self._night_mode_active and not is_night_profile and saved:
+            out["night_mode"] = False
+            out["displays"] = saved.get("pre_enabled") or out["displays"]
+            out["brightness"] = saved.get("pre_brightness") or out["brightness"]
+        if out["brightness"] is not None:
+            out["brightness"] = max(core.MIN_BRIGHTNESS_PCT, min(100, int(out["brightness"])))
+        return out
+
+    async def update_profile(self, profile_id: str, changes: dict) -> dict:
+        """Partial update from a request body. Only keys actually present are
+        touched, so "not sent" (leave alone) stays distinguishable from null
+        (detach that setting). ``capture_system: true`` additionally attaches
+        every ATTACHABLE setting from the machine's live state — see
+        _capture_system."""
+        prof = self._profile(profile_id)
+        if prof is None:
+            raise ControlError("no such profile")
+        if "name" in changes and changes["name"] is not None:
+            name = str(changes["name"]).strip()[:40]
+            if name:
+                prof["name"] = name
+        if changes.get("points") is not None:
+            try:
+                pts = [[int(t), int(p)] for t, p in changes["points"]]
+            except (TypeError, ValueError) as exc:
+                raise ControlError("invalid curve points") from exc
+            if not pts:
+                raise ControlError("a curve needs at least one point")
+            if len(pts) > curves.MAX_POINTS:
+                raise ControlError("maximum of %d points per curve" % curves.MAX_POINTS)
+            prof["points"] = pts
+        updates = {}
+        if changes.get("capture_system"):
+            updates.update(await self._capture_system(prof))
+        updates.update({k: changes[k] for k in self.ATTACHABLE if k in changes})
+        for key, value in updates.items():
+            prof[key] = self._validate_attachment(key, value)
+        self._persist_profiles()
+        if profile_id == self.selected_id and changes.get("points") is not None and self.curve_active:
+            self._last_applied_pct = None
+            await self._drive_curve()
+        return prof
+
+    # -- system: lock / unlock / sleep-block ---------------------------------
+    # Scoped to the web app only (not the desktop app, which is already in
+    # front of the user) — this exists specifically for "I'm managing this
+    # box remotely and it must not fall asleep or sit unlocked".
+    async def lock_screen(self) -> None:
+        async with self._lock:
+            try:
+                await asyncio.to_thread(core.lock_screen)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from exc
+
+    async def unlock_screen(self) -> None:
+        """Caller (api.py) MUST have already re-checked the fanctl-web
+        password before calling this — see that route's docstring."""
+        async with self._lock:
+            try:
+                await asyncio.to_thread(core.unlock_screen)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from exc
+
+    async def set_auto_lock(self, enabled: bool) -> None:
+        async with self._lock:
+            try:
+                await asyncio.to_thread(core.set_auto_lock, enabled)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from exc
+
+    async def set_sleep_blocked(self, blocked: bool) -> None:
+        async with self._lock:
+            try:
+                await asyncio.to_thread(core.set_sleep_blocked, blocked)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from exc
+
+    async def unstick_fan(self) -> None:
+        """Manual trigger for core.unstick_fan() — same recovery the tick
+        loop runs on its own when it detects a stuck fan (see
+        _check_stuck_fan), exposed as a button for "I can already tell it's
+        stuck, don't make me wait 8 seconds for auto-detection"."""
+        async with self._lock:
+            try:
+                await asyncio.to_thread(core.unstick_fan)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from exc
+            finally:
+                self._last_applied_pct = None  # force a fresh write next tick
+                self._stuck_since = None
+
+    # -- screens, brightness ---------------------------------------------------
+    @staticmethod
+    def _mode_size(mode_id: str | None, fallback: dict | None) -> tuple[int, int]:
+        m = re.match(r"(\d+)x(\d+)", mode_id or "")
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        if fallback:
+            return fallback["w"], fallback["h"]
+        return 1920, 1080
+
+    def _remember_if_complete(self, mons: list[dict]) -> dict:
+        """The user's own arrangement is only trustworthy while every
+        connected monitor is on — a subset's layout has been repacked by us.
+        Remembered in settings.json on its own, deliberately NOT inside the
+        night-mode bundle: turning a screen back on must never depend on night
+        mode's bookkeeping having survived."""
+        if mons and all(m["enabled"] for m in mons):
+            known = {m["connector"]: {
+                "x": m["x"], "y": m["y"], "scale": m["scale"], "transform": m["transform"],
+                "primary": m["primary"], "mode_id": m["mode"]["id"] if m["mode"] else None,
+            } for m in mons}
+            if known != (settings.load()["displays_known"] or {}):
+                settings.save(displays_known=known)
+            return known
+        return settings.load()["displays_known"] or {}
+
+    def _display_view(self, mons: list[dict], known: dict) -> dict:
+        out, edge = [], 0
+        for m in mons:
+            g = m if m["enabled"] else known.get(m["connector"])
+            mode_id = (m["mode"]["id"] if m["enabled"] and m["mode"] else
+                       (known.get(m["connector"]) or {}).get("mode_id") or (m["mode"] or {}).get("id"))
+            w, h = self._mode_size(mode_id, m["mode"])
+            scale = float((g or {}).get("scale") or 1.0)
+            if int((g or {}).get("transform") or 0) in (1, 3, 5, 7):
+                w, h = h, w
+            w, h = round(w / scale), round(h / scale)
+            out.append({"connector": m["connector"], "builtin": m["builtin"], "enabled": m["enabled"],
+                        "primary": bool((g or {}).get("primary")), "w": w, "h": h,
+                        "x": (g or {}).get("x"), "y": (g or {}).get("y"),
+                        "name": (m["product"] or "").strip() or m["connector"],
+                        "vendor": m["vendor"], "refresh": round((m["mode"] or {}).get("refresh") or 0),
+                        "res": "%dx%d" % self._mode_size(mode_id, m["mode"])})
+        # A monitor we've never seen enabled has no remembered position: park it
+        # to the right of everything else so it can still be drawn and toggled.
+        for v in out:
+            if v["x"] is not None:
+                edge = max(edge, v["x"] + v["w"])
+        for v in out:
+            if v["x"] is None:
+                v["x"], v["y"], edge = edge, 0, edge + v["w"]
+        return {"monitors": out}
+
+    async def displays_view(self) -> dict:
+        mons = await asyncio.to_thread(core.get_displays)
+        if mons is None:
+            raise ControlError("la configuration d'affichage de la session est injoignable")
+        return self._display_view(mons, self._remember_if_complete(mons))
+
+    async def set_displays(self, enabled: list[str]) -> dict:
+        """Turn exactly ``enabled`` on and every other connected monitor off.
+        Positions and modes come from the remembered full arrangement (so a
+        monitor comes back where and how it was), and the result is checked
+        against what Mutter really reports — it will happily say "ok" to a
+        config it then ignores."""
+        async with self._display_lock:
+            mons = await asyncio.to_thread(core.get_displays)
+            if mons is None:
+                raise ControlError("la configuration d'affichage de la session est injoignable")
+            connected = [m["connector"] for m in mons]
+            want = [c for c in dict.fromkeys(enabled) if c in connected]
+            if not want:
+                raise ControlError("garde au moins un écran allumé")
+            known = self._remember_if_complete(mons)
+            spec = []
+            for m in mons:
+                g = known.get(m["connector"]) or (m if m["enabled"] else {})
+                spec.append({"connector": m["connector"], "enabled": m["connector"] in want,
+                             "x": g.get("x"), "y": g.get("y"), "scale": g.get("scale", 1.0),
+                             "transform": g.get("transform", 0), "primary": g.get("primary", False),
+                             "mode_id": g.get("mode_id")})
+            try:
+                after = await asyncio.to_thread(core.apply_displays, spec)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from exc
+            if set(after) != set(want):
+                raise ControlError("le bureau a ignoré la configuration (actifs : %s)" % ", ".join(sorted(after)))
+        return await self.displays_view()
+
+    async def _apply_enabled(self, enabled: list[str]) -> None:
+        """set_displays, but only when it would change anything — selecting a
+        profile must not blank the screens for a second to re-apply the
+        arrangement they already have."""
+        mons = await asyncio.to_thread(core.get_displays)
+        if mons is None:
+            raise ControlError("la configuration d'affichage de la session est injoignable")
+        connected = {m["connector"] for m in mons}
+        want = {c for c in enabled if c in connected}
+        if not want or want == {m["connector"] for m in mons if m["enabled"]}:
+            return
+        await self.set_displays(sorted(want))
+
+    async def set_brightness(self, pct: int, *, only_if_changed: bool = False) -> None:
+        if only_if_changed and await asyncio.to_thread(core.get_brightness) == pct:
+            return
+        try:
+            await asyncio.to_thread(core.set_brightness, pct)
+        except ValueError as exc:
+            raise ControlError(str(exc)) from exc
+
+    # -- night mode ------------------------------------------------------------
+    @staticmethod
+    def _find_night_profile(profiles: list[dict]) -> dict | None:
+        return next((p for p in profiles if p["name"].strip().lower() == NIGHT_PROFILE_NAME), None)
+
+    async def _night_capture(self, extra: dict) -> dict:
+        """Everything night mode will need to put back, read BEFORE anything
+        is changed."""
+        mons = await asyncio.to_thread(core.get_displays)
+        if mons is None:
+            raise ControlError("la configuration d'affichage de la session est injoignable")
+        self._remember_if_complete(mons)
+        return {"active": True,
+                "pre_enabled": [m["connector"] for m in mons if m["enabled"]],
+                "pre_brightness": await asyncio.to_thread(core.get_brightness),
+                "internal": [m["connector"] for m in mons if m["builtin"]],
+                **extra}
+
+    async def _night_enter_plain(self) -> None:
+        """Night mode as a side effect of selecting a night_mode profile —
+        nothing to remember about which profile/fan mode came before."""
+        await self._night_start(await self._night_capture({}))
+
+    async def _night_start(self, pre: dict) -> None:
+        """Keep the laptop's own screen on (dimmed to the floor — 0 would
+        switch its light off entirely), turn every other monitor off."""
+        if self._night_mode_active:
+            return
+        internal = pre.pop("internal", [])
+        settings.save(night_mode=pre)
+        self._night_mode_active = True
+        problems = []
+        if internal:
+            try:
+                await self._apply_enabled(internal[:1])
+            except ControlError as exc:
+                problems.append("écrans : %s" % exc)
+        if pre.get("pre_brightness") is not None:
+            try:
+                await self.set_brightness(core.NIGHT_BRIGHTNESS_PCT)
+            except ControlError as exc:
+                problems.append("luminosité : %s" % exc)
+        if problems:
+            self._last_error = "Mode nuit — " + " · ".join(problems)
+
+    async def _night_exit(self) -> dict | None:
+        """Put the screens and brightness back. The saved state is only
+        cleared once that actually worked, so a failed attempt can simply be
+        retried instead of leaving monitors off with nothing left to restore
+        them from."""
+        saved = settings.load()["night_mode"]
+        if not saved or not saved.get("active"):
+            self._night_mode_active = False
+            return None
+        if saved.get("pre_enabled"):
+            await self._apply_enabled(saved["pre_enabled"])
+        if saved.get("pre_brightness") is not None:
+            await self.set_brightness(max(core.MIN_BRIGHTNESS_PCT, saved["pre_brightness"]))
+        settings.save(night_mode=None)
+        self._night_mode_active = False
+        return saved
+
+    async def enter_night_mode(self) -> None:
+        if self._night_mode_active:
+            return
+        night = self._find_night_profile(self.profiles)
+        if night is None:
+            raise ControlError('aucun profil nommé "night mode" — crée-en un d\'abord')
+        hw = await asyncio.to_thread(core.read_state)
+        pre = await self._night_capture({"pre_profile_id": self.selected_id,
+                                         "pre_fan_mode": hw.get("fan_mode"),
+                                         "pre_curve_active": self.curve_active})
+        await self.select_profile(night["id"], skip_night=True)
+        await self.set_fan_mode(core.FAN_CURVE)
+        await self._night_start(pre)
+
+    async def exit_night_mode(self) -> None:
+        saved = await self._night_exit()
+        if saved is None:
+            return
+        pre_id = saved.get("pre_profile_id")
+        if pre_id and self._profile(pre_id):
+            await self.select_profile(pre_id, skip_night=True)
+        if saved.get("pre_curve_active"):
+            await self.set_fan_mode(core.FAN_CURVE)
+        elif saved.get("pre_fan_mode") in (core.FAN_MAX_EFFORT, core.FAN_FIRMWARE):
+            await self.set_fan_mode(saved["pre_fan_mode"])
+
+    async def delete_profile(self, profile_id: str) -> None:
+        if self._profile(profile_id) is None:
+            raise ControlError("no such profile")
+        self.profiles = [p for p in self.profiles if p["id"] != profile_id]
+        if profile_id == self.selected_id:
+            self.selected_id = self.profiles[0]["id"] if self.profiles else None
+            if not self.profiles and self.curve_active:
+                await self.set_fan_mode(core.FAN_FIRMWARE)  # nothing left to follow
+        self._persist_profiles()
+
+    # -- live curve loop (ports gui.py's _tick / _drive_curve / _ease_toward) --
+    def _smoothed_hottest_temp(self, now: float) -> float | None:
+        temp = sensors.hottest_temp()
+        if temp is not None:
+            self._temp_history.append((now, temp))
+        cutoff = now - TEMP_SMOOTHING_WINDOW_S
+        self._temp_history = [(t, v) for t, v in self._temp_history if t >= cutoff]
+        if not self._temp_history:
+            return temp
+        return sum(v for _, v in self._temp_history) / len(self._temp_history)
+
+    def _ease_toward(self, target: int, now: float) -> int:
+        if self._eased_pct is None:
+            self._eased_pct = float(target)
+            self._eased_at = now
+            return int(round(self._eased_pct))
+        elapsed = now - self._eased_at
+        self._eased_at = now
+        if target >= self._eased_pct:
+            self._eased_pct = float(target)
+        else:
+            max_drop = (100.0 / FAN_RELEASE_SECONDS) * elapsed
+            self._eased_pct = max(target, self._eased_pct - max_drop)
+        return int(round(self._eased_pct))
+
+    async def _drive_curve(self) -> None:
+        if not self.curve_active:
+            return
+        now = time.monotonic()
+        temp = self._smoothed_hottest_temp(now)
+        prof = self._profile(self.selected_id)
+        points = prof["points"] if prof else []
+        if temp is None or not points:
+            self._curve_text = "No curve data available"
+            return
+        # CPU boost state (refreshed every tick) picks the floor: strict with
+        # boost on, lower with it off. Unknown -> on, the safe side.
+        raw_pct = curves.evaluate(points, temp, self._boost)
+        if raw_pct is None:
+            return
+        target = min(100, raw_pct + FAN_SPEED_MARGIN_PCT)
+        pct = self._ease_toward(target, now)
+        if pct != self._last_applied_pct:
+            self._last_applied_pct = pct
+            try:
+                await self._apply("curve", pct)
+            except ControlError as exc:
+                self._curve_text = str(exc)
+                self._last_error = str(exc)
+                return
+        if self._stress_override:
+            self._curve_text = "STRESS OVERRIDE — forcing 100% (a sensor hit 90C while a fan was at 0 RPM)"
+        else:
+            name = prof["name"] if prof else "profile"
+            self._curve_text = "%s — %d°C (hottest) → %d%%" % (name, temp, pct)
+
+    def _check_stress_override(self, sensor_data: dict, hw: dict) -> None:
+        if self.curve_active:
+            return
+        if hw.get("fan_mode") != core.FAN_FIRMWARE:
+            return
+        hot = any(c is not None and c >= STRESS_C for _, _, c in sensor_data["temps"])
+        stalled = any(rpm == 0 for _, _, rpm in sensor_data["fans"])
+        if not (hot and stalled):
+            return
+        self._stress_override = True
+        self.curve_active = True
+        self._last_applied_pct = None
+        self._eased_pct = 100.0
+        self._eased_at = time.monotonic()
+
+    async def _check_stuck_fan(self, sensor_data: dict, now: float) -> None:
+        """Detects the known HP Victus 16 EC bug where it stops honoring any
+        pwm1 write (see core.unstick_fan's docstring for the full story —
+        this has now happened twice on real hardware with no software fix
+        that prevents it outright, only a recovery once it's noticed). The
+        tell: we keep telling the fan a duty via _drive_curve, but the real
+        readback (sensor_data["pwm_pct"]) stops moving to match it at all.
+        """
+        if not self.curve_active or self._last_applied_pct is None:
+            self._stuck_since = None
+            return
+        actual = sensor_data["pwm_pct"]
+        if actual is None or abs(actual - self._last_applied_pct) <= STUCK_TOLERANCE_PCT:
+            self._stuck_since = None
+            self._unstick_attempts = 0
+            return
+        if self._stuck_since is None:
+            self._stuck_since = now
+            return
+        if now - self._stuck_since < STUCK_CONFIRM_SECONDS:
+            return
+        if self._last_unstick_attempt is not None and now - self._last_unstick_attempt < UNSTICK_COOLDOWN_SECONDS:
+            return
+        if self._unstick_attempts >= UNSTICK_MAX_ATTEMPTS:
+            return  # stop auto-retrying a problem it can't actually fix; last_error stays visible
+        self._last_unstick_attempt = now
+        self._unstick_attempts += 1
+        self._curve_text = "⚠ Ventilo bloqué détecté — déblocage automatique en cours…"
+        try:
+            await asyncio.to_thread(core.unstick_fan)
+            self._last_error = None
+        except ValueError as exc:
+            self._last_error = "Déblocage auto a échoué : %s" % exc
+        finally:
+            self._last_applied_pct = None
+            self._stuck_since = None
+
+    async def _tick_loop(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(TICK_SECONDS)
+                try:
+                    # core.read_state() now also shells out to D-Bus/systemctl
+                    # (power mode, sleep-block status) — fetched once here and
+                    # reused for both the stress-check and the snapshot below,
+                    # instead of once each, to keep the per-tick subprocess
+                    # count down.
+                    now = time.monotonic()
+                    sensor_data = sensors.read()
+                    hw = core.read_state()
+                    self._boost = hw.get("turbo_value") != 0
+                    self._check_stress_override(sensor_data, hw)
+                    if self.curve_active:
+                        await self._drive_curve()
+                    await self._check_stuck_fan(sensor_data, now)
+                    await self._keep_gpu_cap(now)
+                    if self._on_tick is not None:
+                        self._on_tick(self.snapshot(sensor_data, hw))
+                except Exception:  # keep the loop alive no matter what
+                    log.exception("tick failed")
+        except asyncio.CancelledError:
+            return
+
+    # -- snapshot for the API / SSE -----------------------------------------
+    def snapshot(self, sensor_data: dict | None = None, hw: dict | None = None) -> dict:
+        if sensor_data is None:
+            sensor_data = sensors.read()
+        if hw is None:
+            hw = core.read_state()
+        return {
+            "temps": [{"key": k, "label": lbl, "c": c} for k, lbl, c in sensor_data["temps"]],
+            "fans": [{"key": k, "label": lbl, "rpm": rpm} for k, lbl, rpm in sensor_data["fans"]],
+            "pwm_pct": sensor_data["pwm_pct"],
+            "fan_mode": hw["fan_mode"],
+            "curve_active": self.curve_active,
+            "curve_text": self._curve_text,
+            "stress_override": self._stress_override,
+            "pstate_active": hw["pstate_active"],
+            "turbo_value": hw["turbo_value"],
+            "gpu_clock_cap": self._gpu_cap,
+            "gpu_clock_min": core.GPU_CLOCK_MIN_MHZ,
+            "gpu_clock_max": core.GPU_CLOCK_MAX_MHZ,
+            "min_perf_pct": hw["min_perf_pct"],
+            "power_mode": hw["power_mode"],
+            "power_modes": list(core.POWER_MODES),
+            "sleep_blocked": hw["sleep_blocked"],
+            "auto_lock_enabled": hw["auto_lock_enabled"],
+            "brightness": hw["brightness"],
+            "min_brightness": core.MIN_BRIGHTNESS_PCT,
+            "night_mode_active": self._night_mode_active,
+            "has_night_profile": self._find_night_profile(self.profiles) is not None,
+            "profiles": self.profiles,
+            "selected_id": self.selected_id,
+            "last_error": self._last_error,
+        }

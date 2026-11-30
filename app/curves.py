@@ -6,8 +6,12 @@ just as UI suggestions:
 
   * below the lowest point's temperature -> flat, use that point's percent
   * at 90 °C or above -> always 100 % (non-negotiable safety ceiling)
-  * below that, the curve can never dip under the piecewise-linear floor
-    traced by FLOOR_POINTS (see below) — you can always go higher, never lower
+  * below that, the curve can never dip under the smooth floor traced by
+    FLOOR_ON_POINTS (CPU boost on) or FLOOR_OFF_POINTS (CPU boost off) — see
+    below — you can always go higher, never lower
+  * between points the curve is a monotone cubic (PCHIP): smooth, no
+    overshoot, never decreasing between two non-decreasing points
+  * at most MAX_POINTS points per curve (the pinned 90 °C point included)
   * the coldest point in any curve always sits at exactly MIN_TEMP (40) and
     can only move vertically — this is enforced by the GUI's edit handlers,
     not here, since it's about point *identity* during a drag rather than a
@@ -32,6 +36,21 @@ turbo isn't gated by fan mode the way the curve is, so it applies regardless
 of whether Manual is currently selected. A brand new profile starts with
 ``turbo_pct: None`` (no turbo change on selection) until explicitly saved.
 
+Same story for ``power_mode`` (one of core.POWER_MODES — "low-power" or
+"balanced" — or None if this profile has no power-mode setting attached):
+selecting a profile re-applies it live, same as turbo_pct, independent of
+fan mode.
+
+And again for ``sleep_blocked``/``auto_lock_enabled`` (bool or None each,
+fanctl-web only — see fanctl_web.control): a profile can pin "block
+suspend"/"auto-lock after idle" to a specific on/off, so e.g. a "night mode"
+profile can carry sleep_blocked=False while a "perf" profile carries
+sleep_blocked=True, and picking one applies its own choice. None means this
+profile doesn't touch that setting on selection, same as the others.
+
+Same again for ``brightness`` (internal screen, 1-100), ``displays`` (the
+connectors that should be on) and ``night_mode`` (bool) — all fanctl-web only.
+
 Profiles are stored per-user (no root needed) at ~/.config/fanctl/profiles.json.
 """
 
@@ -39,15 +58,28 @@ import json
 import os
 import shutil
 
+import core
+
 MIN_TEMP = 40
 MAX_TEMP = 90
 MAX_PROFILES = 8
+MAX_POINTS = 30
 
-# The minimum possible curve, as a set of connected points (not a step
-# function) — below this, the curve editor and evaluate() both refuse to go.
-# New profiles start exactly here; you can always drag points higher.
-FLOOR_POINTS = [(40, 0), (50, 0), (60, 0), (70, 15), (75, 25), (80, 40), (90, 100)]
-DEFAULT_CURVE = [[t, p] for t, p in FLOOR_POINTS]
+# The minimum possible curve — below this, the curve editor and evaluate()
+# both refuse to go. The anchors are joined by a smooth monotone cubic (see
+# _smooth), never straight segments, so there is no cliff: the fan ramps up
+# progressively and only reaches 100 % at exactly 90 °C.
+#
+# CPU boost ON runs a lot hotter, so its floor is higher; with boost OFF the
+# CPU cannot realistically get near 90 °C and the floor is lower (only the
+# 90 °C = 100 % ceiling is common to both).
+FLOOR_ON_POINTS = [(40, 0), (62, 0), (70, 14), (80, 20), (83, 32), (85, 50),
+                   (87, 67), (89, 88), (90, 100)]
+FLOOR_OFF_POINTS = [(40, 0), (62, 0), (70, 10), (80, 16), (84, 22), (86, 30),
+                    (88, 48), (89, 70), (90, 100)]
+FLOOR_POINTS = FLOOR_ON_POINTS  # historical name: the strictest (boost ON) floor
+# New profiles start exactly on the strict floor; you can always drag higher.
+DEFAULT_CURVE = [[t, p] for t, p in FLOOR_ON_POINTS]
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "fanctl")
@@ -58,66 +90,106 @@ def clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
-def _interp(points, temp_c):
-    """Piecewise-linear interpolation through pre-sorted (temp, percent)
-    points; flat below the first point and above the last one."""
+def _smooth(points, temp_c):
+    """Monotone cubic (Fritsch-Carlson PCHIP) through pre-sorted points with
+    strictly increasing temperatures; flat below the first point and above
+    the last one. It is C1-smooth and never overshoots, so a flat run stays
+    flat and a rising run never wiggles. Mirrored 1:1 by curveMath.js."""
+    n = len(points)
     if temp_c <= points[0][0]:
-        return points[0][1]
+        return float(points[0][1])
     if temp_c >= points[-1][0]:
-        return points[-1][1]
-    for (t0, p0), (t1, p1) in zip(points, points[1:]):
-        if t0 <= temp_c <= t1:
-            if t1 == t0:
-                return p1
-            frac = (temp_c - t0) / (t1 - t0)
-            return p0 + frac * (p1 - p0)
-    return points[-1][1]  # unreachable given the bounds checks above
+        return float(points[-1][1])
+    if n == 2:
+        (t0, p0), (t1, p1) = points
+        return p0 + (temp_c - t0) / (t1 - t0) * (p1 - p0)
+    h = [points[i + 1][0] - points[i][0] for i in range(n - 1)]
+    delta = [(points[i + 1][1] - points[i][1]) / h[i] for i in range(n - 1)]
+    d = [0.0] * n
+    for i in range(1, n - 1):
+        if delta[i - 1] * delta[i] > 0:
+            w1 = 2 * h[i] + h[i - 1]
+            w2 = h[i] + 2 * h[i - 1]
+            d[i] = (w1 + w2) / (w1 / delta[i - 1] + w2 / delta[i])
+
+    def edge(h0, h1, d0, d1):
+        v = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
+        if v * d0 <= 0:
+            return 0.0
+        if d0 * d1 <= 0 and abs(v) > 3 * abs(d0):
+            return 3 * d0
+        return v
+
+    d[0] = edge(h[0], h[1], delta[0], delta[1])
+    d[-1] = edge(h[-1], h[-2], delta[-1], delta[-2])
+    k = 0
+    while k < n - 2 and temp_c > points[k + 1][0]:
+        k += 1
+    x = (temp_c - points[k][0]) / h[k]
+    x2, x3 = x * x, x * x * x
+    return ((2 * x3 - 3 * x2 + 1) * points[k][1] + (x3 - 2 * x2 + x) * h[k] * d[k]
+            + (-2 * x3 + 3 * x2) * points[k + 1][1] + (x3 - x2) * h[k] * d[k + 1])
 
 
-def min_percent_for_temp(temp_c):
+def floor_value(temp_c, boost=True):
+    """Unrounded floor at temp_c: boost True -> strict (CPU boost on) floor,
+    False -> lower (boost off) floor, None -> the lowest of the two (used to
+    store points without tying them to the boost state of the moment)."""
+    if boost is None:
+        return min(_smooth(FLOOR_ON_POINTS, temp_c), _smooth(FLOOR_OFF_POINTS, temp_c))
+    return _smooth(FLOOR_ON_POINTS if boost else FLOOR_OFF_POINTS, temp_c)
+
+
+def min_percent_for_temp(temp_c, boost=True):
     """Hard floor: the curve can never be told to run below this percent at
-    this temperature, regardless of what a profile stores — traced by the
-    connected FLOOR_POINTS rather than a flat step function."""
-    return int(round(_interp(FLOOR_POINTS, temp_c)))
+    this temperature, regardless of what a profile stores."""
+    return int(round(floor_value(temp_c, boost)))
 
 
-def normalize_points(points):
+def normalize_points(points, boost=None):
     """Clamp/dedupe/sort raw points and guarantee the curve reaches (90, 100).
 
     Assumes ``points`` is non-empty. Returns a new sorted list; does not
     mutate the input. Each point's percent is also floor-clamped for its own
-    temperature (see min_percent_for_temp) — belt and suspenders alongside
-    the same floor applied to evaluate()'s final result, so the editor's
-    displayed points and the live behaviour never disagree.
+    temperature (see min_percent_for_temp; ``boost=None`` = the lowest floor,
+    evaluate() applies the real one for the live boost state) and the list is
+    capped at MAX_POINTS, the pinned 90 °C point included.
     """
     cleaned = {}
     for t, p in points:
         t = int(clamp(round(t), MIN_TEMP, MAX_TEMP))
         p = int(clamp(round(p), 0, 100))
-        p = max(p, min_percent_for_temp(t))
+        p = max(p, min_percent_for_temp(t, boost))
         cleaned[t] = p  # later duplicate at the same temp wins
-    if MAX_TEMP in cleaned:
-        cleaned[MAX_TEMP] = 100  # 90C is always pinned to 100%, no exceptions
+    cleaned[MAX_TEMP] = 100  # 90C is always pinned to 100%, no exceptions
     ordered = sorted(cleaned.items())
-    if ordered[-1][0] != MAX_TEMP:
-        ordered.append((MAX_TEMP, 100))
+    if len(ordered) > MAX_POINTS:
+        ordered = ordered[:MAX_POINTS - 1] + [ordered[-1]]
     return [list(pt) for pt in ordered]
 
 
-def evaluate(points, temp_c):
+def curve_value(points, temp_c, boost=True):
+    """Unrounded fan percent a curve prescribes at temp_c (float, may be
+    fractional) — smooth curve, then floor clamp. ``points`` must be non-empty."""
+    if temp_c >= MAX_TEMP:
+        return 100.0
+    norm = normalize_points(points, boost)
+    return max(_smooth(norm, temp_c), floor_value(temp_c, boost))
+
+
+def evaluate(points, temp_c, boost=True):
     """Return the fan percent (0-100, int) a curve prescribes at temp_c.
 
     ``points`` may be empty -> returns None (no valid curve to run).
     The safety floors (see min_percent_for_temp) are applied as a final
     clamp on the result, so no combination of stored points or interpolation
     can produce a value below the floor for a given temperature — even a
-    hand-edited profiles.json can't bypass this.
+    hand-edited profiles.json can't bypass this. ``boost`` is the live CPU
+    boost state (strict floor when True, the default and the safe choice).
     """
     if not points:
         return None if temp_c < MAX_TEMP else 100
-    norm = normalize_points(points)
-    result = int(round(_interp(norm, temp_c)))
-    return max(result, min_percent_for_temp(temp_c))
+    return int(round(curve_value(points, temp_c, boost)))
 
 
 # --- persistence -------------------------------------------------------
@@ -166,6 +238,43 @@ def _parse_turbo_pct(p):
     return v if 0 <= v <= 100 else None
 
 
+def _parse_power_mode(p):
+    """Best-effort read of a profile's optional power_mode: one of
+    core.POWER_MODES, or None if absent/invalid (same spirit as
+    _parse_turbo_pct — a bad value here never sinks the whole profile)."""
+    v = p.get("power_mode") if isinstance(p, dict) else None
+    return v if v in core.POWER_MODES else None
+
+
+def _parse_bool_or_none(p, key):
+    """Best-effort read of a profile's optional boolean field (sleep_blocked,
+    auto_lock_enabled): True/False, or None if absent/invalid/not attached —
+    same "never sinks the whole profile" spirit as the other optional
+    fields above."""
+    v = p.get(key) if isinstance(p, dict) else None
+    return v if isinstance(v, bool) else None
+
+
+def _parse_brightness(p):
+    """Internal-screen brightness 1-100 (0 would switch the panel off, see
+    core.MIN_BRIGHTNESS_PCT), or None if absent/invalid."""
+    v = p.get("brightness") if isinstance(p, dict) else None
+    if isinstance(v, bool) or not isinstance(v, int):
+        return None
+    return v if core.MIN_BRIGHTNESS_PCT <= v <= 100 else None
+
+
+def _parse_displays(p):
+    """Connectors that should be ON when this profile is selected (every
+    other connected monitor goes off), or None if not attached. An empty
+    list is treated as not attached: nothing here may ever blank everything."""
+    v = p.get("displays") if isinstance(p, dict) else None
+    if not isinstance(v, list):
+        return None
+    names = [c for c in v if isinstance(c, str) and c]
+    return names or None
+
+
 def _parse_single_store(data):
     """Parse the current {"profiles": [...], "selected_id": ...} shape."""
     raw_profiles = data.get("profiles") if isinstance(data, dict) else None
@@ -178,6 +287,12 @@ def _parse_single_store(data):
                     "name": str(p["name"]),
                     "points": [[int(t), int(pct)] for t, pct in p["points"]],
                     "turbo_pct": _parse_turbo_pct(p),
+                    "power_mode": _parse_power_mode(p),
+                    "sleep_blocked": _parse_bool_or_none(p, "sleep_blocked"),
+                    "auto_lock_enabled": _parse_bool_or_none(p, "auto_lock_enabled"),
+                    "brightness": _parse_brightness(p),
+                    "displays": _parse_displays(p),
+                    "night_mode": _parse_bool_or_none(p, "night_mode"),
                 })
             except (KeyError, TypeError, ValueError):
                 continue

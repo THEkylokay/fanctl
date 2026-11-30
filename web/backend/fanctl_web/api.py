@@ -1,0 +1,304 @@
+"""API HTTP (FastAPI) + service de l'interface web compilée.
+
+Toutes les routes métier sont sous /api. L'interface (Vue, compilée) est
+servie depuis FANCTL_STATIC_DIR. Pas de page de documentation interactive
+(elle chargerait des ressources, et personne d'autre que l'opérateur n'a
+besoin de cette API).
+
+Sécurité :
+- tout est derrière AuthMiddleware (voir auth.py) sauf /login et /api/health ;
+- en-têtes de sécurité stricts (CSP limitée à l'origine du site, pas d'iframe) ;
+- le mode d'énergie "performance" n'est accepté nulle part (voir core.POWER_MODES) ;
+- toutes les écritures matérielles passent par core.plan_writes, la même
+  liste blanche que l'app de bureau — cette API ne choisit jamais elle-même
+  un chemin sysfs à écrire.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Body, FastAPI, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import __version__
+from .auth import COOKIE, SESSION_DAYS, Auth, AuthMiddleware, client_ip, parse_form, session_cookie
+from .control import ControlError, FanController
+from .events import EventBus
+
+log = logging.getLogger("fanctl_web.api")
+
+STATIC_DIR = Path(os.environ.get("FANCTL_STATIC_DIR", "/app/static"))
+_CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; "
+        "base-uri 'self'; form-action 'self'; object-src 'none'")
+
+bus = EventBus()
+control = FanController()
+auth: Auth | None = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global auth
+    auth = Auth()  # refuses to start without AUTH_USERNAME/AUTH_PASSWORD
+    control.start(on_tick=bus.send_state)
+    try:
+        yield
+    finally:
+        await control.stop()
+
+
+app = FastAPI(title="fanctl", version=__version__, lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
+
+
+class SecurityHeaders:
+    """Middleware ASGI pur (compatible avec le flux SSE, contrairement à BaseHTTPMiddleware)."""
+
+    def __init__(self, application) -> None:
+        self.app = application
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                present = {k.lower() for k, _ in headers}
+                for name, value in ((b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer"),
+                                    (b"x-frame-options", b"DENY"), (b"content-security-policy", _CSP.encode())):
+                    if name not in present:
+                        headers.append((name, value))
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(AuthMiddleware, auth_getter=lambda: auth)  # intérieur : barrière d'authentification
+app.add_middleware(SecurityHeaders)                            # extérieur : en-têtes sur TOUTES les réponses
+
+
+@app.exception_handler(ControlError)
+async def _control_error(_request: Request, exc: ControlError):
+    return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+# --- health / auth -----------------------------------------------------------------------
+@app.get("/api/health")
+async def health():
+    return {"ok": True}
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page():
+    return auth.login_page()
+
+
+@app.post("/login")
+async def login_submit(request: Request):
+    body = await request.body()
+    form = parse_form(body)
+    username, password = form.get("username", ""), form.get("password", "")
+    ok, error = await auth.check(client_ip(request), username, password)
+    if not ok:
+        return HTMLResponse(auth.login_page(error=error, username=username), status_code=401)
+    token = auth.create_session()
+    resp = RedirectResponse("/", status_code=303)
+    resp.headers["set-cookie"] = session_cookie(token, auth.secure_cookie, SESSION_DAYS * 86400)
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def logout(request: Request):
+    auth.end_session(request.cookies.get(COOKIE))
+    resp = JSONResponse({"ok": True})
+    resp.headers["set-cookie"] = session_cookie("", auth.secure_cookie, 0)
+    return resp
+
+
+# --- state / live updates -----------------------------------------------------------------
+@app.get("/api/state")
+async def get_state():
+    return control.snapshot()
+
+
+@app.get("/api/events")
+async def events():
+    queue = bus.subscribe()
+
+    async def stream():
+        try:
+            yield "event: state\ndata: %s\n\n" % _json(control.snapshot())
+            while True:
+                yield await queue.get()
+        finally:
+            bus.unsubscribe(queue)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _json(data) -> str:
+    return json.dumps(data, separators=(",", ":"))
+
+
+# --- controls ------------------------------------------------------------------------------
+@app.post("/api/fan")
+async def set_fan(body: dict = Body(...)):
+    await control.set_fan_mode(int(body["mode"]))
+    return control.snapshot()
+
+
+@app.post("/api/turbo")
+async def set_turbo(body: dict = Body(...)):
+    await control.set_turbo(int(body["pct"]))
+    return control.snapshot()
+
+
+@app.post("/api/gpu-clock")
+async def set_gpu_clock(body: dict = Body(...)):
+    await control.set_gpu_clock(body.get("mhz"))
+    return control.snapshot()
+
+
+@app.post("/api/power-mode")
+async def set_power_mode(body: dict = Body(...)):
+    await control.set_power_mode(str(body["mode"]))
+    return control.snapshot()
+
+
+# --- system: lock / unlock / sleep-block ----------------------------------
+@app.post("/api/system/lock")
+async def lock_screen():
+    await control.lock_screen()
+    return control.snapshot()
+
+
+@app.post("/api/system/unlock")
+async def unlock_screen(request: Request, body: dict = Body(...)):
+    """Re-checks the fanctl-web password (NOT the Ubuntu account password —
+    there is no remote equivalent of that check here) before unlocking,
+    since this is the single most sensitive action the app can take. Same
+    lockout as the login page."""
+    ok, error = await auth.check_password(client_ip(request), str(body.get("password", "")))
+    if not ok:
+        message = ("Trop de tentatives, réessaie dans %s min." % error.split(":", 1)[1]
+                   if error.startswith("locked:") else "Mot de passe incorrect.")
+        # 403, not 401: the fanctl-web session itself is still valid, only
+        # this extra re-check failed — a 401 here would trip the frontend's
+        # global "session expired" handling and bounce the user to /login
+        # just for mistyping the confirmation.
+        return JSONResponse({"error": message}, status_code=403)
+    await control.unlock_screen()
+    return control.snapshot()
+
+
+@app.post("/api/system/sleep-block")
+async def set_sleep_blocked(body: dict = Body(...)):
+    await control.set_sleep_blocked(bool(body["blocked"]))
+    return control.snapshot()
+
+
+@app.post("/api/system/auto-lock")
+async def set_auto_lock(body: dict = Body(...)):
+    await control.set_auto_lock(bool(body["enabled"]))
+    return control.snapshot()
+
+
+@app.post("/api/system/unstick-fan")
+async def unstick_fan():
+    """Manual trigger for the known EC-stuck recovery (see core.unstick_fan)
+    — the tick loop also runs this on its own once it detects a stuck fan,
+    this is for "I can already see it's wrong, don't make me wait"."""
+    await control.unstick_fan()
+    return control.snapshot()
+
+
+@app.get("/api/displays")
+async def get_displays():
+    return await control.displays_view()
+
+
+@app.post("/api/displays")
+async def set_displays(body: dict = Body(...)):
+    enabled = body.get("enabled")
+    if not isinstance(enabled, list) or not all(isinstance(c, str) for c in enabled):
+        raise ControlError("enabled must be a list of connector names")
+    view = await control.set_displays(enabled)
+    return {"displays": view, "state": control.snapshot()}
+
+
+@app.post("/api/brightness")
+async def set_brightness(body: dict = Body(...)):
+    pct = body.get("pct")
+    if isinstance(pct, bool) or not isinstance(pct, int):
+        raise ControlError("pct must be an integer")
+    await control.set_brightness(pct)
+    return control.snapshot()
+
+
+@app.post("/api/system/night-mode")
+async def set_night_mode(body: dict = Body(...)):
+    if bool(body["active"]):
+        await control.enter_night_mode()
+    else:
+        await control.exit_night_mode()
+    return control.snapshot()
+
+
+# --- profiles --------------------------------------------------------------------------------
+@app.post("/api/profiles")
+async def create_profile():
+    prof = await control.create_profile()
+    return {"profile": prof, "state": control.snapshot()}
+
+
+@app.post("/api/profiles/{profile_id}/select")
+async def select_profile(profile_id: str):
+    await control.select_profile(profile_id)
+    return control.snapshot()
+
+
+@app.put("/api/profiles/{profile_id}")
+async def update_profile(profile_id: str, body: dict = Body(...)):
+    prof = await control.update_profile(profile_id, body)
+    return {"profile": prof, "state": control.snapshot()}
+
+
+@app.delete("/api/profiles/{profile_id}")
+async def delete_profile(profile_id: str):
+    await control.delete_profile(profile_id)
+    return control.snapshot()
+
+
+# --- static frontend ---------------------------------------------------------------------
+if (STATIC_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+
+
+@app.get("/favicon.svg")
+async def favicon():
+    path = STATIC_DIR / "favicon.svg"
+    if path.exists():
+        return FileResponse(path)
+    return PlainTextResponse("", status_code=404)
+
+
+@app.get("/{full_path:path}")
+async def spa(full_path: str):
+    index = STATIC_DIR / "index.html"
+    if index.exists():
+        # Always revalidate: index.html is what points at the current hashed
+        # JS bundle, and a browser reusing a stale copy keeps running the
+        # previous build's UI after a redeploy (hashed assets themselves are
+        # safe to cache — their name changes when they do).
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+    return PlainTextResponse("frontend not built", status_code=503)

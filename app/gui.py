@@ -42,6 +42,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from tkinter import simpledialog
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core      # noqa: E402
@@ -486,16 +487,22 @@ class FanctlApp:
         action_row.pack(fill="x", padx=12, pady=(8, 2))
         self.save_btn = tk.Button(action_row, text="Save", relief="flat", bd=0,
                                   cursor="hand2", command=self._save_profile,
-                                  bg=TROUGH, fg=FG, activebackground=TROUGH, padx=10)
+                                  bg=TROUGH, fg=FG, activebackground=TROUGH, padx=8)
         self.save_btn.pack(side="left")
+        self.rename_btn = tk.Button(action_row, text="Rename", relief="flat", bd=0,
+                                    cursor="hand2", command=self._rename_profile,
+                                    bg=TROUGH, fg=FG, activebackground=TROUGH, padx=6,
+                                    font=("Sans", 8))
+        self.rename_btn.pack(side="left", padx=(4, 0))
         self.delete_btn = tk.Button(action_row, text="Delete", relief="flat", bd=0,
                                     cursor="hand2", command=self._delete_profile,
                                     bg=TROUGH, fg=DANGER, activebackground=TROUGH,
-                                    padx=8)
-        self.delete_btn.pack(side="left", padx=(6, 0))
-        self.dirty_lbl = tk.Label(action_row, text="", bg=CARD, fg=MUTED,
-                                  font=("Sans", 8))
-        self.dirty_lbl.pack(side="left", padx=(8, 0))
+                                    padx=6, font=("Sans", 8))
+        self.delete_btn.pack(side="left", padx=(4, 0))
+
+        self.dirty_lbl = tk.Label(card, text="", bg=CARD, fg=MUTED,
+                                  font=("Sans", 8), anchor="w")
+        self.dirty_lbl.pack(fill="x", padx=12)
 
         # A profile is a full preset (curve + CPU turbo %), not just a curve
         # — this shows the turbo % that'll be re-applied when this profile is
@@ -551,10 +558,15 @@ class FanctlApp:
         live_color = ACCENT if self.curve_active else MUTED
 
         pts = self.editing_points
-        norm = curves.normalize_points(pts) if pts else [[curves.MAX_TEMP, 100]]
         coords = []
-        for t, p in norm:
-            coords.extend([self._temp_to_x(t), self._pct_to_y(p)])
+        if pts:
+            # smooth curve (same maths as the live control), sampled every 0.5 degC
+            first = min(t for t, _ in pts)
+            steps = int((curves.MAX_TEMP - first) * 2)
+            for i in range(steps + 1):
+                t = first + i / 2
+                coords.extend([self._temp_to_x(t),
+                               self._pct_to_y(curves.curve_value(pts, t, self._boost()))])
         if len(coords) >= 4:
             c.create_line(*coords, fill=live_color, width=2)
 
@@ -596,7 +608,9 @@ class FanctlApp:
             is_first = not self.editing_points
             t = curves.MIN_TEMP if is_first else self._x_to_temp(event.x)
             p = self._y_to_pct(event.y)
-            p = max(p, curves.min_percent_for_temp(t))
+            p = max(p, curves.min_percent_for_temp(t, self._boost()))
+            if len(self.editing_points) >= curves.MAX_POINTS:
+                return
             self.editing_points.append([t, p])
             self._drag_idx = len(self.editing_points) - 1
             self._drag_x_locked = is_first
@@ -608,7 +622,7 @@ class FanctlApp:
             return
         t = curves.MIN_TEMP if self._drag_x_locked else self._x_to_temp(event.x)
         p = self._y_to_pct(event.y)
-        p = max(p, curves.min_percent_for_temp(t))
+        p = max(p, curves.min_percent_for_temp(t, self._boost()))
         self.editing_points[self._drag_idx] = [t, p]
         self._mark_dirty()
         self._redraw_curve()
@@ -642,6 +656,7 @@ class FanctlApp:
 
     # -- profile management ---------------------------------------------
     TABS_COLS = 3  # up to 8 profiles + "+" wrap into this many columns
+    PROFILE_NAME_MAX = 16  # keeps a renamed tab from blowing out the grid
 
     def _rebuild_profile_tabs(self):
         for w in self.tabs_frame.winfo_children():
@@ -685,6 +700,7 @@ class FanctlApp:
         self._persist_profiles()  # remember which tab was open, for next launch
         self._push_live_curve()
         self._apply_profile_turbo(profile_id)
+        self._apply_profile_power_mode(profile_id)
 
     def _profile(self, profile_id):
         return next((p for p in self.profiles if p["id"] == profile_id), None)
@@ -706,6 +722,18 @@ class FanctlApp:
             on_ok=self._after_turbo_ok,
             on_err=lambda m: self.turbo_status_lbl.configure(text=m, fg=DANGER)))
 
+    def _apply_profile_power_mode(self, profile_id):
+        """Same idea as _apply_profile_turbo: a profile's power_mode (if it
+        has one attached — set from the web UI, since this desktop app has
+        no control for it yet) is re-applied live on selection too."""
+        if not self.helper.authenticated:
+            return
+        prof = self._profile(profile_id)
+        if prof is None or prof.get("power_mode") is None:
+            return
+        self.helper.send("power_mode", prof["power_mode"], self._mk_cb(
+            on_ok=lambda: None, on_err=lambda m: self._flash_banner("Power mode: " + m, DANGER)))
+
     def _update_profile_turbo_label(self):
         prof = self._profile(self.selected_id)
         turbo_pct = prof.get("turbo_pct") if prof else None
@@ -716,6 +744,21 @@ class FanctlApp:
             self.profile_turbo_lbl.configure(
                 text="Turbo: %s (applied on select)" % self._fmt_turbo(turbo_pct))
 
+    def _rename_profile(self):
+        prof = self._profile(self.selected_id)
+        if prof is None:
+            return
+        new_name = simpledialog.askstring(
+            "Rename profile", "New name:", initialvalue=prof["name"], parent=self.root)
+        if new_name is None:
+            return  # cancelled
+        new_name = new_name.strip()[:self.PROFILE_NAME_MAX]
+        if not new_name or new_name == prof["name"]:
+            return
+        prof["name"] = new_name
+        self._persist_profiles()
+        self._rebuild_profile_tabs()
+
     def _create_profile(self):
         pid = curves.new_profile_id(self.profiles)
         name = "Profile %d" % (len(self.profiles) + 1)
@@ -725,7 +768,7 @@ class FanctlApp:
         # out from under you; Save attaches whatever's on the slider then.
         self.profiles.append({"id": pid, "name": name,
                               "points": [list(pt) for pt in curves.DEFAULT_CURVE],
-                              "turbo_pct": None})
+                              "turbo_pct": None, "power_mode": None})
         self._persist_profiles()
         self._select_profile(pid)
 
@@ -772,6 +815,7 @@ class FanctlApp:
         has_profile = self.selected_id is not None
         state = "normal" if has_profile else "disabled"
         self.save_btn.configure(state=state)
+        self.rename_btn.configure(state=state)
         self.delete_btn.configure(state=state)
 
     def _update_curve_onoff_badge(self):
@@ -845,7 +889,7 @@ class FanctlApp:
         if temp is None or not self.editing_points:
             self.curve_status_lbl.configure(text="No curve data available", fg=DANGER)
             return
-        raw_pct = curves.evaluate(self.editing_points, temp)
+        raw_pct = curves.evaluate(self.editing_points, temp, self._boost())
         if raw_pct is None:
             return
         target = min(100, raw_pct + FAN_SPEED_MARGIN_PCT)
@@ -908,6 +952,11 @@ class FanctlApp:
             else:
                 b.configure(bg=TROUGH, fg=FG, activebackground=TROUGH)
 
+    def _boost(self):
+        """CPU boost on? Picks the strict or the lower fan floor. Unknown -> on (safe)."""
+        st = getattr(self, "state", None) or {}
+        return st.get("turbo_value") != 0
+
     def _sync_from_hardware(self, move_slider=False):
         self.state = core.read_state()
         s = self.state
@@ -921,6 +970,8 @@ class FanctlApp:
         if s["max_perf_pct"] is not None:
             bits.append("cap %d%%" % s["max_perf_pct"])
         bits.append("turbo %s" % ("off" if s["no_turbo"] == 1 else "on"))
+        if s["power_mode"]:
+            bits.append("power: %s" % s["power_mode"])
         self.footer.configure(text="   ·   ".join(bits))
         if not s["pstate_active"]:
             self.turbo_status_lbl.configure(text="intel_pstate inactive", fg=DANGER)
@@ -1042,6 +1093,9 @@ class FanctlApp:
                 on_err=lambda m: None))
         if saved["fan_mode"] is not None:
             self._set_fan(saved["fan_mode"])
+        if saved["power_mode"] is not None:
+            self.helper.send("power_mode", saved["power_mode"], self._mk_cb(
+                on_ok=lambda: self._sync_from_hardware(), on_err=lambda m: None))
 
     def _set_controls_enabled(self, enabled):
         state = "normal" if enabled else "disabled"

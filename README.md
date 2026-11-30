@@ -85,11 +85,13 @@ one case where the app overrides your own settings without asking.
 
 Up to 8 profiles, saved to `~/.config/fanctl/profiles.json`. There is no
 default profile — create the first one yourself with the **+** button in the
-**Profiles** panel. Editing a curve (drag a point, double-click to remove one)
-always works, in any fan mode; it only *applies to the fan* while **Manual**
-is selected. A separate **Save** button persists your edits to disk for next
-time — editing and saving are independent, so you can tweak and preview live
-without committing yet.
+**Profiles** panel; select a profile and use the **Rename** button to rename
+it. Editing a
+curve (drag a point, double-click to remove one) always works, in any fan
+mode; it only *applies to the fan* while **Manual** is selected. A separate
+**Save** button persists your edits to disk for next time — editing and
+saving are independent, so you can tweak and preview live without
+committing yet.
 
 Each profile is a full preset, not just a curve — **Save** also captures
 whatever CPU turbo % is currently on the slider into that profile. Selecting
@@ -105,15 +107,26 @@ sideways, and can't be deleted), so the curve always reaches the left edge of
 the graph — no gap, no undefined region below your first point.
 
 **There's also a minimum curve you can't drag below** — you can always raise
-points higher, never lower:
+points higher, never lower. It is a *smooth* curve (monotone cubic through the
+anchors below, no straight segments, no cliff) and it depends on the CPU boost:
 
-| Temp (°C) | 40 | 50 | 60 | 70 | 75 | 80 | 90 |
-|---|---|---|---|---|---|---|---|
-| Min % | 0 | 0 | 0 | 15 | 25 | 40 | 100 |
+| Temp (°C) | 40 | 62 | 70 | 80 | 83 | 84 | 85 | 86 | 87 | 88 | 89 | 90 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Min %, boost ON | 0 | 0 | 14 | 20 | 32 | 40 | 50 | 58 | 67 | 77 | 88 | 100 |
+| Min %, boost OFF | 0 | 0 | 10 | 16 | 20 | 22 | 25 | 30 | 37 | 48 | 70 | 100 |
 
-A brand new profile starts exactly on this floor. It's enforced both in the
-editor (a point can't be dragged below it) and in the evaluation logic itself,
-so even a hand-edited `profiles.json` can't bypass it.
+(Anchors: ON = 40/0 62/0 70/14 80/20 83/32 85/50 87/67 89/88 90/100;
+OFF = 40/0 62/0 70/10 80/16 84/22 86/30 88/48 89/70 90/100. Only 90 °C is
+100 % in both. The user's curve between its own points is smooth too, and the
+same maths runs in the desktop app, the web server and the browser editor.)
+
+A curve has **at most 30 points** (the pinned 90 °C one included). In the web
+app the points are also listed in an editable table (#, temperature, fan %)
+under the profiles, in sync with the graph.
+
+A brand new profile starts exactly on the strict (boost ON) floor. It's
+enforced both in the editor (a point can't be dragged below it) and in the
+evaluation logic itself, so even a hand-edited `profiles.json` can't bypass it.
 
 **Stored resiliently**: profiles (and the remembered fan mode/turbo settings)
 are kept in `~/.config/fanctl/` — untouched by installing or upgrading the

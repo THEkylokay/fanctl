@@ -1,0 +1,22 @@
+# Dépendances Python du serveur web, versions exactes.
+# Pas de base de données : les sessions vivent en mémoire (voir auth.py), et les
+# profils/réglages réutilisent les mêmes fichiers JSON que l'app de bureau
+# (curves.py / settings.py) — pas de dépendance supplémentaire pour ça non plus.
+# dbus-next : uniquement pour construire l'appel ApplyMonitorsConfig de Mutter
+# (mode nuit, écrans externes) — sa structure imbriquée n'est pas raisonnable à
+# écrire à la main en syntaxe dbus-send/gdbus ligne de commande. Pure Python,
+# pas d'extension C.
+annotated-doc==0.0.5
+dbus-next==0.2.3
+annotated-types==0.8.0
+anyio==4.15.1
+click==8.5.0
+fastapi==0.143.0
+h11==0.16.0
+idna==3.20
+pydantic==2.14.0
+pydantic_core==2.50.0
+starlette==1.7.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+uvicorn==0.54.0

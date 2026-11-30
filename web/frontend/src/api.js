@@ -1,0 +1,87 @@
+// Appels à l'API du serveur. Une erreur renvoie { error }.
+
+export class ApiError extends Error {
+  constructor(message, status = 0) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function request(method, url, body) {
+  const options = { method, headers: { Accept: 'application/json' } }
+  if (body !== undefined) {
+    options.headers['Content-Type'] = 'application/json'
+    options.body = JSON.stringify(body)
+  }
+  let response
+  try {
+    response = await fetch(url, options)
+  } catch {
+    throw new ApiError('connection_lost')
+  }
+  let data = null
+  try {
+    data = await response.json()
+  } catch {
+    data = null
+  }
+  if (response.status === 401) {
+    window.location.assign('/login')
+    throw new ApiError('unauthorized', 401)
+  }
+  if (!response.ok) {
+    throw new ApiError(data?.error || response.statusText, response.status)
+  }
+  return data
+}
+
+export const api = {
+  state: () => request('GET', '/api/state'),
+  setFan: (mode) => request('POST', '/api/fan', { mode }),
+  setTurbo: (pct) => request('POST', '/api/turbo', { pct }),
+  setGpuClock: (mhz) => request('POST', '/api/gpu-clock', { mhz }),
+  setPowerMode: (mode) => request('POST', '/api/power-mode', { mode }),
+  createProfile: () => request('POST', '/api/profiles'),
+  selectProfile: (id) => request('POST', `/api/profiles/${encodeURIComponent(id)}/select`),
+  updateProfile: (id, body) => request('PUT', `/api/profiles/${encodeURIComponent(id)}`, body),
+  deleteProfile: (id) => request('DELETE', `/api/profiles/${encodeURIComponent(id)}`),
+  logout: () => request('POST', '/api/auth/logout'),
+  lockScreen: () => request('POST', '/api/system/lock'),
+  unlockScreen: (password) => request('POST', '/api/system/unlock', { password }),
+  setSleepBlocked: (blocked) => request('POST', '/api/system/sleep-block', { blocked }),
+  setAutoLock: (enabled) => request('POST', '/api/system/auto-lock', { enabled }),
+  unstickFan: () => request('POST', '/api/system/unstick-fan'),
+  setNightMode: (active) => request('POST', '/api/system/night-mode', { active }),
+  displays: () => request('GET', '/api/displays'),
+  setDisplays: (enabled) => request('POST', '/api/displays', { enabled }),
+  setBrightness: (pct) => request('POST', '/api/brightness', { pct }),
+}
+
+// Flux d'état en direct (SSE). onState est appelé à chaque mise à jour, y compris
+// la toute première (envoyée dès la connexion). Se reconnecte automatiquement.
+export function watchState(onState) {
+  let source = null
+  let closed = false
+
+  function connect() {
+    if (closed) return
+    source = new EventSource('/api/events')
+    source.addEventListener('state', (e) => {
+      try {
+        onState(JSON.parse(e.data))
+      } catch {
+        /* ignore a malformed frame, the next one will catch it up */
+      }
+    })
+    source.onerror = () => {
+      source.close()
+      if (!closed) setTimeout(connect, 2000)
+    }
+  }
+  connect()
+
+  return () => {
+    closed = true
+    if (source) source.close()
+  }
+}

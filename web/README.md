@@ -1,0 +1,59 @@
+# fanctl-web
+
+Interface web de fanctl, pour piloter les ventilateurs/turbo/mode d'énergie à
+distance (homelab). Même matériel, même logique (`../app/core.py`,
+`curves.py`, `settings.py`, `sensors.py`) que l'app de bureau — ce n'est pas
+une réimplémentation, juste une deuxième façade dessus.
+
+## ⚠️ Un seul pilote à la fois
+
+L'app de bureau et ce conteneur ont chacun leur propre boucle qui réaffirme
+en continu le duty cycle du ventilateur tant que le mode Manuel/Courbe est
+actif. Si les deux tournent en même temps avec Manuel engagé, elles se
+battent pour la même ressource matérielle — exactement le genre de situation
+qui a fini par coincer l'EC sur cette machine (voir l'historique du projet).
+**Ne lance jamais les deux en même temps avec Manuel actif.** Ferme l'app de
+bureau avant de piloter depuis le web, ou inversement.
+
+## Démarrage
+
+```bash
+cd web
+cp .env.example .env   # si pas déjà fait — un .env avec un mot de passe
+                       # aléatoire a été généré au premier déploiement
+# éditer .env : FANCTL_CONFIG_DIR (chemin absolu vers ~/.config/fanctl),
+# AUTH_USERNAME/AUTH_PASSWORD si tu veux les changer
+docker compose up -d --build
+```
+
+Interface sur `http://<cette-machine>:7778` (port par défaut, modifiable
+dans `.env` — c'est temporaire en attendant le DNS). Identifiant/mot de passe
+dans `.env` (`AUTH_USERNAME`/`AUTH_PASSWORD`).
+
+Pour changer le mot de passe : éditer `AUTH_PASSWORD` dans `.env`, puis
+`docker compose up -d --build`. Pour en générer un nouveau au hasard :
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(18))"
+```
+
+## Pourquoi `privileged: true`
+
+Docker masque `/sys/firmware` par défaut (sécurité) — c'est justement là que
+vit le mode d'énergie ACPI (`platform_profile`). Sans `privileged`, la
+lecture/écriture du ventilateur et du turbo fonctionnerait, mais le mode
+d'énergie échouerait silencieusement. Mêmes privilèges que le `pkexec` root
+que l'app de bureau utilise déjà sur l'hôte — rien de plus large que ça.
+
+## Mode performance
+
+Volontairement absent de toute l'API et de l'interface — `core.POWER_MODES`
+ne contient que `low-power` et `balanced`. Une tentative d'écrire
+`performance` est rejetée côté serveur, peu importe par où elle arrive.
+
+## Profils partagés
+
+`FANCTL_CONFIG_DIR` doit pointer vers le **même** dossier que l'app de
+bureau (`~/.config/fanctl`) : les profils et réglages sont partagés, pas
+dupliqués. Un profil créé/modifié dans l'un est visible dans l'autre au
+prochain chargement.

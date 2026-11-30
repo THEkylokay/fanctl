@@ -1,0 +1,206 @@
+/* Thème clair / sombre (suit le système), polices du système : aucune ressource externe. */
+:root {
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --border: #d8dee6;
+  --text: #18212b;
+  --muted: #5b6878;
+  --primary: #1b6ec2;
+  --primary-strong: #145696;
+  --on-primary: #ffffff;
+  --ok: #23884a;
+  --err: #c9413c;
+  --warn: #b97c00;
+  --danger: #c9413c;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(15, 25, 40, 0.06), 0 6px 20px rgba(15, 25, 40, 0.08);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1319;
+    --surface: #151c24;
+    --surface-2: #1c2530;
+    --border: #2a3542;
+    --text: #e4ebf3;
+    --muted: #93a2b4;
+    --primary: #4b9ae6;
+    --primary-strong: #6aaef0;
+    --on-primary: #0b1520;
+    --ok: #4cc27a;
+    --err: #f06b66;
+    --warn: #e2a934;
+    --danger: #f06b66;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body {
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  min-height: 100dvh;
+}
+#app { max-width: 1240px; margin: 0 auto; padding: 14px 16px 18px; }
+
+h1, h2, h3 { margin: 0; }
+button { font: inherit; }
+
+.topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700; }
+.brand img { width: 24px; height: 24px; }
+.topbar .sub { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+@media (max-width: 480px) {
+  /* Already shown in the cards below (power mode, sleep-block) — not worth
+     the wrap/squeeze against the logout button at phone width. */
+  .topbar .sub { display: none; }
+}
+.logout-btn {
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  border-radius: 8px; padding: 6px 11px; cursor: pointer; font-size: 13px;
+}
+.logout-btn:hover { background: var(--surface-2); }
+
+.error-banner {
+  background: color-mix(in srgb, var(--err) 12%, var(--surface));
+  border: 1px solid var(--err); color: var(--err); border-radius: var(--radius);
+  padding: 9px 13px; margin-bottom: 12px; font-size: 13.5px;
+}
+
+/* Masonry-style packing (CSS multi-column, not grid): a plain grid's rows
+   all take the height of their tallest cell, so a short card (Turbo CPU)
+   leaves dead space below it whenever it shares a row with a taller one
+   (Mode ventilateur, with its 3-line help text) — the next row can't start
+   until the tallest item in the row above finishes. Columns flow each card
+   top-to-bottom and let a short card's column continue with the next card
+   right away, which is what actually closes those gaps. Reading order goes
+   down each column before the next, not left-to-right — fine here since
+   these cards are independent, not a sequence. */
+.grid {
+  columns: 300px 3;
+  column-gap: 12px;
+}
+.grid .card { break-inside: avoid; margin-bottom: 12px; }
+@media (max-width: 600px) {
+  .grid { columns: 1; }
+}
+
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 11px 13px;
+}
+.card h2 {
+  font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+  margin-bottom: 7px; font-weight: 700;
+}
+
+.sensor-row { display: flex; justify-content: space-between; padding: 2.5px 0; font-size: 13.5px; }
+.sensor-row .val { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sensor-row .val.hot { color: var(--danger); }
+.sensor-row .val.warm { color: var(--warn); }
+
+/* Buttons size to their own content (icon + label), not stretched to fill
+   the row — a row of short labels no longer reads as 3 oversized tiles.
+   Below 480px (phones) .btn-row switches to a vertical list of full-width
+   rows instead: that's the layout that actually scales to any screen width
+   without wrapping/squishing, rather than fighting for horizontal space. */
+.btn-row { display: flex; gap: 7px; flex-wrap: wrap; }
+.btn {
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  border-radius: 8px; padding: 7px 13px; cursor: pointer; font-size: 13px; font-weight: 600;
+  flex: 0 0 auto; text-align: center; transition: background .1s, color .1s, border-color .1s;
+  white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; justify-content: center;
+}
+.btn:hover { background: var(--border); }
+.btn.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.btn.danger-outline { color: var(--danger); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+@media (max-width: 480px) {
+  .btn-row { flex-direction: column; }
+  .btn-row .btn { width: 100%; justify-content: flex-start; }
+}
+
+.help-text { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.42; }
+
+.turbo-row { display: flex; align-items: center; gap: 14px; }
+.turbo-row input[type="range"] { flex: 1; }
+.turbo-readout { font-size: 24px; font-weight: 700; color: var(--primary); min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.status-line { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.status-line.ok { color: var(--ok); }
+.status-line.danger { color: var(--danger); }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.tab {
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px;
+}
+.tab.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.tab.add { font-weight: 700; }
+
+/* Profile card body: graph on the left, a narrow vertical actions panel on
+   the right — avoids the old layout of a full-width graph followed by a
+   full-width row of buttons, which cost an extra ~150px of page height. */
+.profile-body { display: flex; gap: 20px; align-items: flex-start; }
+.curve-col { flex: 1 1 auto; min-width: 0; }
+/* Fixed width, not a flex ratio against curve-col — this column's actual
+   content (3 short buttons + a couple lines of text) never needed anywhere
+   near an equal 1/3 share of the card; that's what was stretching the
+   buttons into oversized tiles with mostly empty padding. */
+.side-col { flex: 0 0 180px; display: flex; flex-direction: column; gap: 5px; }
+.side-col .btn { align-self: flex-start; text-align: left; }
+@media (max-width: 720px) {
+  .profile-body { flex-direction: column; }
+  .side-col { flex-basis: auto; width: 100%; }
+  .side-col .btn { align-self: stretch; }
+}
+
+.curve-wrap { width: 100%; }
+canvas.curve { border-radius: 8px; touch-action: none; cursor: crosshair; display: block; }
+
+footer.pagefoot { text-align: center; color: var(--muted); font-size: 11px; margin-top: 12px; }
+
+/* Screens: the map + its controls side by side, stacked on a phone. */
+.screens-body { display: flex; gap: 18px; align-items: flex-start; }
+.screens-map { flex: 1 1 auto; min-width: 0; }
+.screens-side { flex: 0 0 250px; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 720px) {
+  .screens-body { flex-direction: column; }
+  .screens-side { width: 100%; flex-basis: auto; }
+}
+
+.dmap { position: relative; width: 100%; max-height: 380px; background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 8px; }
+.dmon {
+  position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center;
+  align-items: center; gap: 1px; padding: 2px; overflow: hidden; text-align: center; cursor: pointer;
+  font: inherit; color: var(--muted); background: transparent; border: 2px dashed var(--border);
+  border-radius: 4px; transition: background .12s, border-color .12s, color .12s;
+}
+.dmon:hover { border-color: var(--primary); }
+.dmon.on { background: color-mix(in srgb, var(--primary) 22%, var(--surface)); border: 2px solid var(--primary); color: var(--text); }
+.dmon.changed { border-color: var(--warn); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 40%, transparent); }
+.dmon-name { font-weight: 700; font-size: 12.5px; }
+.dmon-sub, .dmon-state { font-size: 11px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dmon-state { margin-top: 2px; opacity: .85; }
+@media (max-width: 480px) { .dmon-sub { display: none; } }
+
+.slider-row { display: flex; align-items: center; gap: 12px; }
+.slider-row input[type="range"] { flex: 1; }
+.slider-readout { font-size: 22px; font-weight: 700; color: var(--primary); min-width: 54px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* What a profile carries: one removable row per attached setting. */
+.attached { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.attached li { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px;
+  padding: 3px 4px 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.attached .x { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 6px; font-size: 14px; border-radius: 4px; }
+.attached .x:hover { color: var(--danger); background: var(--border); }
+
+.warn-banner {
+  background: color-mix(in srgb, var(--warn) 14%, var(--surface));
+  border: 1px solid var(--warn); color: var(--text); border-radius: var(--radius);
+  padding: 8px 13px; margin-bottom: 12px; font-size: 13px;
+}

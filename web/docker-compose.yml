@@ -1,0 +1,68 @@
+# fanctl-web — lancement : cd web && docker compose up -d --build   (réglages dans .env)
+name: fanctl-web
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    image: fanctl-web:1.1.0
+    restart: unless-stopped
+    init: true
+    # Nécessaire : Docker masque /sys/firmware par défaut (sécurité), et c'est
+    # justement le dossier contenant le mode d'énergie ACPI (platform_profile).
+    # Sans "privileged", l'écriture du mode ventilo/turbo/énergie échoue en
+    # silence. Mêmes privilèges que le pkexec root que l'app de bureau utilise
+    # déjà sur l'hôte — rien de plus large que ça.
+    privileged: true
+    mem_limit: ${APP_MEM_LIMIT:-512m}
+    pids_limit: 256
+    # GPU NVIDIA (température uniquement, pas de calcul/encodage) : nécessite
+    # le NVIDIA Container Toolkit avec CDI, déjà installé sur cette machine
+    # (voir to720p-webapp/docker-compose.gpu.yml). Sans GPU ou sans le
+    # toolkit : commente ces deux lignes, le reste de l'app fonctionne pareil
+    # (la température GPU s'affichera juste comme indisponible).
+    devices:
+      - nvidia.com/gpu=all
+    environment:
+      AUTH_USERNAME: ${AUTH_USERNAME:?AUTH_USERNAME must be set in .env}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:?AUTH_PASSWORD must be set in .env}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      NVIDIA_DRIVER_CAPABILITIES: utility
+      # uid of the real desktop session — only used for the auto-lock toggle,
+      # which has to connect as that exact user (see core.py's _session_dconf).
+      FANCTL_SESSION_UID: ${FANCTL_SESSION_UID:-1000}
+      TZ: ${TZ:-Europe/Paris}
+    volumes:
+      # Accès matériel réel : sysfs (ventilos, températures, turbo CPU, mode
+      # d'énergie ACPI). Tout le sous-arbre plutôt que des fichiers isolés —
+      # les numéros hwmonN peuvent changer d'un boot à l'autre.
+      - /sys:/sys:rw
+      # Bus D-Bus système de l'hôte : seul chemin vers power-profiles-daemon
+      # (mode d'énergie), logind (verrouiller/déverrouiller) et systemd1
+      # (bloquer la mise en veille). Tout passe par le petit client
+      # dbus-send installé dans l'image — jamais une écriture sysfs directe
+      # pour ces trois-là (voir core.py).
+      - /run/dbus:/run/dbus:rw
+      # Bus D-Bus de SESSION (différent du système) : seul chemin vers le
+      # réglage GNOME "verrouiller après inactivité" (dconf), qui refuse une
+      # connexion d'un autre utilisateur que le propriétaire de la session —
+      # d'où FANCTL_SESSION_UID ci-dessus. Change le "1000" si ta session
+      # tourne sous un autre uid (vérifie avec `id` sur l'hôte).
+      - /run/user/${FANCTL_SESSION_UID:-1000}:/run/user/${FANCTL_SESSION_UID:-1000}:rw
+      # La base dconf de la session, en lecture seule : dconf ne LIT jamais
+      # par D-Bus (seule l'écriture passe par le bus ci-dessus), il mmap le
+      # fichier local de l'utilisateur — sans ce montage, la lecture voit une
+      # base vide et affiche toujours "actif" quelle que soit la vraie valeur.
+      - ${FANCTL_SESSION_HOME:?FANCTL_SESSION_HOME must be an absolute path in .env, e.g. /home/you}/.config/dconf:/session-dconf/dconf:ro
+      # Profils et réglages PARTAGÉS avec l'app de bureau (même fichiers,
+      # même dossier qu'elle utilise sur l'hôte) : édite dans l'un, l'autre
+      # voit le changement au prochain lancement/sélection. Chemin ABSOLU
+      # obligatoire dans .env ("~" n'est pas interprété par docker compose).
+      # Monté sous /config/fanctl (pas /config) : XDG_CONFIG_HOME=/config
+      # dans l'image + curves.py/settings.py qui y ajoutent eux-mêmes
+      # "/fanctl" — même calcul de chemin que l'app de bureau, juste avec une
+      # racine différente.
+      - ${FANCTL_CONFIG_DIR:?FANCTL_CONFIG_DIR must be an absolute path in .env, e.g. /home/you/.config/fanctl}:/config/fanctl
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-7778}:8000"

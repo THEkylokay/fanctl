@@ -1,0 +1,9 @@
+.git/
+dist/
+build/
+__pycache__/
+*.pyc
+.claude/
+web/frontend/node_modules/
+web/frontend/dist/
+web/.env

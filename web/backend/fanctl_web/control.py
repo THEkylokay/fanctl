@@ -77,6 +77,8 @@ class FanController:
         self._boost = True  # CPU boost on? (set from hardware every tick)
         self._gpu_cap: int | None = settings.load()["gpu_clock_cap"]  # MHz, None = no cap
         self._gpu_cap_at = 0.0  # monotonic time of the last (re)application
+        self._cpu_cap: int | None = settings.load()["cpu_max_mhz"]  # MHz, None = no cap
+        self._cpu_cap_at = 0.0
         self._stress_override = False
         self._last_applied_pct: int | None = None
         self._temp_history: list[tuple[float, float]] = []
@@ -171,6 +173,11 @@ class FanController:
             self._write("turbo", saved["turbo_pct"])
         if saved["power_mode"] is not None:
             self._write("power_mode", saved["power_mode"])
+        if saved["cpu_max_mhz"] is not None:
+            try:
+                self._write("cpu_max_mhz", saved["cpu_max_mhz"])
+            except ControlError as exc:
+                log.warning("cpu cap not restored: %s", exc)
         if saved["fan_mode"] == core.FAN_CURVE:
             self.curve_active = True
         elif saved["fan_mode"] is not None:
@@ -238,6 +245,35 @@ class FanController:
         await self._apply("turbo", pct)
         settings.save(turbo_pct=pct)
 
+    async def set_cpu_max(self, mhz) -> None:
+        """Cap the CPU frequency (MHz), or remove the cap (None / 0 / the top of the range)."""
+        rng = core.cpu_freq_range_mhz()
+        if rng is None:
+            raise ControlError("cpufreq indisponible sur cette machine")
+        if mhz in (None, 0):
+            mhz = None
+        elif isinstance(mhz, bool) or not isinstance(mhz, int) or not rng[0] <= mhz <= rng[1]:
+            raise ControlError("cpu clock must be %d-%d MHz or null" % rng)
+        elif mhz >= rng[1]:
+            mhz = None
+        await self._apply("cpu_max_mhz", mhz or 0)
+        self._cpu_cap = mhz
+        self._cpu_cap_at = time.monotonic()
+        settings.save(cpu_max_mhz=mhz)
+
+    async def _keep_cpu_cap(self, now: float) -> None:
+        """Something else (power-profiles-daemon, a resume from sleep…) may move
+        scaling_max_freq: re-assert the wanted cap every 30 s, only when it drifted."""
+        if now - self._cpu_cap_at < 30:
+            return
+        self._cpu_cap_at = now
+        if await asyncio.to_thread(core.get_cpu_max_mhz) == self._cpu_cap:
+            return
+        try:
+            await self._apply("cpu_max_mhz", self._cpu_cap or 0)
+        except ControlError as exc:
+            self._last_error = "CPU : %s" % exc
+
     async def set_gpu_clock(self, mhz) -> None:
         """Cap the GPU's graphics clock (MHz) or remove the cap (None / 0)."""
         mhz = None if mhz in (None, 0) else mhz
@@ -295,6 +331,8 @@ class FanController:
         if prof.get("power_mode") is not None:
             await self._apply("power_mode", prof["power_mode"])
             settings.save(power_mode=prof["power_mode"])
+        if prof.get("cpu_max_mhz") is not None:
+            await self._soft("Fréquence CPU", self.set_cpu_max(prof["cpu_max_mhz"]))
         if prof.get("sleep_blocked") is not None:
             await self._soft("Veille", self.set_sleep_blocked(prof["sleep_blocked"]))
         if prof.get("auto_lock_enabled") is not None:
@@ -311,6 +349,8 @@ class FanController:
             await self._soft("Écrans", self._apply_enabled(prof["displays"]))
         if prof.get("brightness") is not None:
             await self._soft("Luminosité", self.set_brightness(prof["brightness"], only_if_changed=True))
+        if prof.get("screen_levels"):
+            await self._soft("Luminosité des écrans", self._apply_profile_screens(prof["screen_levels"]))
         if self.curve_active:
             self._last_applied_pct = None  # force a fresh write for the new curve
             await self._drive_curve()
@@ -347,13 +387,23 @@ class FanController:
         elif key == "brightness":
             if isinstance(value, bool) or not isinstance(value, int) or not core.MIN_BRIGHTNESS_PCT <= value <= 100:
                 raise ControlError("brightness must be an integer %d-100 or null" % core.MIN_BRIGHTNESS_PCT)
+        elif key == "cpu_max_mhz":
+            rng = core.cpu_freq_range_mhz()
+            if isinstance(value, bool) or not isinstance(value, int) or (rng and not rng[0] <= value <= rng[1]):
+                raise ControlError("cpu_max_mhz must be an integer MHz in the CPU range or null")
+        elif key == "screen_levels":
+            if (not isinstance(value, dict) or not value
+                    or not all(isinstance(k, str) and k and isinstance(v, (int, float)) and not isinstance(v, bool)
+                               and 0 <= v <= 100 for k, v in value.items())):
+                raise ControlError("screen_levels must be {screen key: 0-100} or null")
+            value = {k: int(v) for k, v in value.items()}
         elif key == "displays":
             if not isinstance(value, list) or not value or not all(isinstance(c, str) and c for c in value):
                 raise ControlError("displays must be a non-empty list of connector names or null")
         return value
 
     ATTACHABLE = ("turbo_pct", "power_mode", "sleep_blocked", "auto_lock_enabled",
-                  "brightness", "displays", "night_mode")
+                  "brightness", "displays", "night_mode", "cpu_max_mhz", "screen_levels")
 
     async def _capture_system(self, prof: dict) -> dict:
         """What "Enregistrer" attaches to a profile: every system setting as
@@ -369,7 +419,19 @@ class FanController:
             "auto_lock_enabled": hw.get("auto_lock_enabled"),
             "brightness": hw.get("brightness"),
             "night_mode": self._night_mode_active,
+            # every CPU cluster at its maximum = "no cap" = stored as the top of the range
+            "cpu_max_mhz": hw.get("cpu_max_mhz") or (core.cpu_freq_range_mhz() or (None, None))[1],
         }
+        # Per-screen brightness, by EDID identity. Not while night mode is on (the other
+        # screens are off and the levels seen then aren't this profile's).
+        if not (self._night_mode_active and prof["name"].strip().lower() != NIGHT_PROFILE_NAME):
+            try:
+                screens = await asyncio.to_thread(display.discover, refresh=True)
+                lv = {s.key: round(s.level * 100) for s in screens
+                      if s.backend != "none" and s.level is not None}
+                out["screen_levels"] = lv or None
+            except Exception as exc:
+                log.warning("capture screen levels: %s", exc)
         mons = await asyncio.to_thread(core.get_displays)
         out["displays"] = [m["connector"] for m in mons if m["enabled"]] if mons else None
         is_night_profile = prof["name"].strip().lower() == NIGHT_PROFILE_NAME
@@ -664,6 +726,28 @@ class FanController:
             raise ControlError("écrans injoignables : %s" % exc) from exc
         return {"screens": [self._screen_json(s) for s in sorted(screens, key=lambda s: (s.x, s.y))]}
 
+    async def _apply_profile_screens(self, levels: dict, second_pass: bool = True) -> None:
+        """Put a profile's per-screen brightness on the screens it knows (by EDID identity);
+        screens it doesn't know, or that are unplugged, are left alone. The layout may still
+        be settling after the profile's screens were switched, so a second pass follows."""
+        def work():
+            screens = display.discover(refresh=True)
+            by_key = {s.key: s for s in screens}
+            for key, pct in levels.items():
+                s = by_key.get(key)
+                if s is not None and s.backend != "none":
+                    try:
+                        display.set_level(s, max(s.min_level, pct / 100.0))
+                    except Exception as exc:
+                        log.warning("profile brightness %s: %s", s.name, exc)
+            display._flush_pending()   # saved levels = the profile's, so the watcher agrees
+            return screens
+        async with self._screens_lock:
+            self._screens = await asyncio.to_thread(work)
+        if second_pass:
+            asyncio.get_running_loop().call_later(
+                3.0, lambda: asyncio.ensure_future(self._apply_profile_screens(levels, False)))
+
     async def set_screen_level(self, key: str, pct: float) -> int:
         screen = next((s for s in self._screens if s.key == key), None)
         if screen is None:   # screens changed since the last look
@@ -916,6 +1000,7 @@ class FanController:
                         await self._drive_curve()
                     await self._check_stuck_fan(sensor_data, now)
                     await self._keep_gpu_cap(now)
+                    await self._keep_cpu_cap(now)
                     if self._on_tick is not None:
                         self._on_tick(self.snapshot(sensor_data, hw))
                 except Exception:  # keep the loop alive no matter what
@@ -939,6 +1024,9 @@ class FanController:
             "stress_override": self._stress_override,
             "pstate_active": hw["pstate_active"],
             "turbo_value": hw["turbo_value"],
+            "cpu_clock_cap": self._cpu_cap,
+            "cpu_clock_min": (core.cpu_freq_range_mhz() or (None, None))[0],
+            "cpu_clock_max": (core.cpu_freq_range_mhz() or (None, None))[1],
             "gpu_clock_cap": self._gpu_cap,
             "gpu_clock_min": core.GPU_CLOCK_MIN_MHZ,
             "gpu_clock_max": core.GPU_CLOCK_MAX_MHZ,

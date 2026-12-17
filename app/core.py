@@ -52,6 +52,7 @@ MAX_PERF = os.path.join(PSTATE_DIR, "max_perf_pct")
 MIN_PERF = os.path.join(PSTATE_DIR, "min_perf_pct")
 NO_TURBO = os.path.join(PSTATE_DIR, "no_turbo")
 PLATFORM_PROFILE = "/sys/firmware/acpi/platform_profile"
+CPUFREQ_GLOB = "/sys/devices/system/cpu/cpufreq/policy*"
 
 # ACPI platform_profile: the firmware also exposes "performance", but it is
 # deliberately never offered anywhere in this app — it's the mode most
@@ -107,6 +108,39 @@ def find_fan_pwm_value():
         return None
     value_path = enable_path[: -len("_enable")]
     return value_path if os.path.exists(value_path) else None
+
+
+# --- CPU frequency cap ------------------------------------------------------
+# One cpufreq "policy" per core cluster (hybrid CPUs: P-cores and E-cores have
+# different ceilings). The cap is scaling_max_freq of every policy, never above
+# that policy's own hardware maximum; "no cap" puts every policy back at it.
+def cpu_policies():
+    """[(policy_dir, min_khz, max_khz)] from cpuinfo_{min,max}_freq."""
+    out = []
+    for d in sorted(glob.glob(CPUFREQ_GLOB)):
+        lo, hi = _read_int(d + "/cpuinfo_min_freq"), _read_int(d + "/cpuinfo_max_freq")
+        if lo and hi:
+            out.append((d, lo, hi))
+    return out
+
+
+def cpu_freq_range_mhz():
+    """(lowest, highest) MHz the cap slider may use, or None without cpufreq."""
+    pols = cpu_policies()
+    if not pols:
+        return None
+    return (max(p[1] for p in pols) // 1000, max(p[2] for p in pols) // 1000)
+
+
+def get_cpu_max_mhz():
+    """The cap currently in force in MHz, or None when no cluster is below its
+    hardware maximum."""
+    capped = []
+    for d, _lo, hi in cpu_policies():
+        cur = _read_int(d + "/scaling_max_freq")
+        if cur is not None and cur < hi:
+            capped.append(cur)
+    return max(capped) // 1000 if capped else None
 
 
 def pstate_active():
@@ -677,6 +711,7 @@ def read_state():
         "max_perf_pct": max_perf,      # int or None
         "min_perf_pct": min_perf,      # int (>=fallback)
         "turbo_value": turbo_value,    # 0..100 or None
+        "cpu_max_mhz": get_cpu_max_mhz(),  # frequency cap in MHz, None = no cap
         "power_mode": get_power_mode(),  # "power-saver"/"balanced"/"performance"/None
         "sleep_blocked": is_sleep_blocked(),
         "auto_lock_enabled": is_auto_lock_enabled(),  # True/False/None
@@ -718,6 +753,22 @@ def plan_writes(op, arg):
         # Any positive value: make sure turbo is on, then cap max performance.
         # (The driver clamps values below min_perf_pct up to that floor.)
         return [(NO_TURBO, "0"), (MAX_PERF, str(pct))]
+
+    if op == "cpu_max_mhz":
+        # CPU frequency cap in MHz; 0 = remove the cap (back to each cluster's maximum).
+        try:
+            mhz = int(arg)
+        except (TypeError, ValueError):
+            raise ValueError("cpu max frequency must be an integer (MHz, 0 = no cap)")
+        pols = cpu_policies()
+        if not pols:
+            raise ValueError("cpufreq is not available")
+        lo, hi = cpu_freq_range_mhz()
+        if mhz != 0 and not lo <= mhz <= hi:
+            raise ValueError("cpu max frequency must be %d-%d MHz (or 0 for no cap)" % (lo, hi))
+        return [(d + "/scaling_max_freq",
+                 str(pmax if mhz == 0 else max(pmin, min(pmax, mhz * 1000))))
+                for d, pmin, pmax in pols]
 
     if op == "curve":
         # Live curve enforcement: called repeatedly (every couple seconds) by

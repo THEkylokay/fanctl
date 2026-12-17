@@ -31,7 +31,7 @@ VALID_FAN_MODES = (0, 1, 2)
 
 def _defaults():
     return {"fan_mode": None, "turbo_pct": None, "power_mode": None, "night_mode": None,
-            "displays_known": None, "gpu_clock_cap": None,
+            "displays_known": None, "gpu_clock_cap": None, "cpu_max_mhz": None,
             "default_profile_id": None, "last_boot_id": None, "screen_levels": {}}
 
 
@@ -108,6 +108,9 @@ def load():
     gpu_cap = data.get("gpu_clock_cap")
     if isinstance(gpu_cap, int) and not isinstance(gpu_cap, bool) and gpu_cap > 0:
         out["gpu_clock_cap"] = gpu_cap  # MHz; None = no cap (GPU runs free)
+    cpu_cap = data.get("cpu_max_mhz")
+    if isinstance(cpu_cap, int) and not isinstance(cpu_cap, bool) and cpu_cap > 0:
+        out["cpu_max_mhz"] = cpu_cap  # MHz; None = no cap
     out["night_mode"] = _parse_night_mode(data)
     out["displays_known"] = _parse_displays_known(data)
     # Profile to apply once per PC boot (fanctl-web) and the kernel boot id it
@@ -126,7 +129,7 @@ def load():
 
 
 def save(fan_mode=None, turbo_pct=None, power_mode=None, night_mode=..., displays_known=...,
-         gpu_clock_cap=..., default_profile_id=..., last_boot_id=..., screen_levels=...):
+         gpu_clock_cap=..., default_profile_id=..., last_boot_id=..., screen_levels=..., cpu_max_mhz=...):
     """Merge-update and persist the saved settings.
 
     Pass only whichever field actually changed — the other stays whatever
@@ -153,6 +156,8 @@ def save(fan_mode=None, turbo_pct=None, power_mode=None, night_mode=..., display
         current["default_profile_id"] = default_profile_id  # None clears it
     if last_boot_id is not ...:
         current["last_boot_id"] = last_boot_id
+    if cpu_max_mhz is not ...:
+        current["cpu_max_mhz"] = cpu_max_mhz  # None clears it (no cap)
     if screen_levels is not ...:
         current["screen_levels"] = screen_levels
     try:

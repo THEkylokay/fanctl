@@ -64,6 +64,19 @@
         <p class="help-text">0 désactive le Turbo Boost. Le pilote ne descend jamais sous {{ state.min_perf_pct }}%.</p>
       </section>
 
+      <!-- CPU clock cap -->
+      <section class="card" v-if="state.cpu_clock_max">
+        <h2>Fréquence CPU</h2>
+        <div class="turbo-row">
+          <input type="range" :min="state.cpu_clock_min" :max="state.cpu_clock_max" step="100" v-model.number="cpuDraft"
+                 @pointerdown="draggingCpu = true" @change="commitCpu" />
+          <span class="turbo-readout">{{ cpuDraft >= state.cpu_clock_max ? 'AUTO' : cpuDraft + ' MHz' }}</span>
+        </div>
+        <p class="help-text">Plafonne la fréquence max de tous les cœurs (les cœurs économes E-cores ne dépassent de toute façon
+          pas leur propre maximum). À fond = pas de limite. Se combine avec le Turbo ci-dessus : c'est la plus basse des
+          deux limites qui s'applique.</p>
+      </section>
+
       <!-- GPU clock cap -->
       <section class="card">
         <h2>Fréquence GPU</h2>
@@ -209,7 +222,7 @@
           <span class="status-line" v-if="dirty" style="color:var(--warn)">modifié, non enregistré</span>
           <span class="status-line ok" v-else-if="justSaved">enregistré ✓</span>
           <p class="help-text"><strong>Enregistrer</strong> attache à ce profil la courbe ET l'état actuel
-            de tout le reste : turbo, énergie, veille, verrouillage auto, luminosité, écrans allumés,
+            de tout le reste : turbo, fréquence CPU, énergie, veille, verrouillage auto, luminosité de CHAQUE écran, écrans allumés,
             mode nuit. Choisir ce profil les réapplique.</p>
         </div>
       </div>
@@ -239,6 +252,8 @@ const state = ref(null)
 const errorMsg = ref('')
 const turboDraft = ref(0)
 const gpuDraft = ref(3105)
+const cpuDraft = ref(5500)
+let draggingCpu = false
 const gpuMin = 600
 const editingPoints = ref([])
 const dirty = ref(false)
@@ -283,6 +298,12 @@ const attachedItems = computed(() => {
   if (p.power_mode) items.push({ key: 'power_mode', text: `${powerModeIcon(p.power_mode)} Énergie : ${powerModeLabel(p.power_mode)}` })
   if (p.sleep_blocked != null) items.push({ key: 'sleep_blocked', text: `🌙 Veille : ${yes(p.sleep_blocked, 'bloquée', 'autorisée')}` })
   if (p.auto_lock_enabled != null) items.push({ key: 'auto_lock_enabled', text: `🔐 Verrouillage auto : ${yes(p.auto_lock_enabled, 'actif', 'désactivé')}` })
+  if (p.cpu_max_mhz != null) items.push({ key: 'cpu_max_mhz', text: `🧠 CPU max : ${state.value && p.cpu_max_mhz >= state.value.cpu_clock_max ? 'AUTO' : p.cpu_max_mhz + ' MHz'}` })
+  if (p.screen_levels) {
+    const names = new Map(screenList.value.map((s) => [s.key, s.name]))
+    const txt = Object.entries(p.screen_levels).map(([k, v]) => `${names.get(k) || k.split('|').slice(0, 2).join(' ')} ${v}%`).join(' · ')
+    items.push({ key: 'screen_levels', text: `🔆 Luminosité par écran : ${txt}` })
+  }
   if (p.brightness != null) items.push({ key: 'brightness', text: `🔆 Luminosité : ${p.brightness}%` })
   if (p.displays) items.push({ key: 'displays', text: `🖥️ Écrans : ${p.displays.join(', ')}` })
   if (p.night_mode != null) items.push({ key: 'night_mode', text: `🌙 Mode nuit : ${yes(p.night_mode, 'oui', 'non')}` })
@@ -321,6 +342,7 @@ function applySnapshot(snapshot) {
   const hadProfile = state.value?.selected_id
   state.value = snapshot
   if (!draggingTurbo) turboDraft.value = snapshot.turbo_value ?? 0
+  if (!draggingCpu && snapshot.cpu_clock_max) cpuDraft.value = snapshot.cpu_clock_cap ?? snapshot.cpu_clock_max
   if (!draggingGpu) gpuDraft.value = snapshot.gpu_clock_cap ?? snapshot.gpu_clock_max
   if (hadProfile !== snapshot.selected_id) syncEditingPoints()
 }
@@ -476,6 +498,12 @@ function commitGpu() {
   draggingGpu = false
   const v = gpuDraft.value
   applyState(() => api.setGpuClock(v >= state.value.gpu_clock_max ? null : v))
+}
+
+function commitCpu() {
+  draggingCpu = false
+  const v = cpuDraft.value
+  applyState(() => api.setCpuClock(v >= state.value.cpu_clock_max ? null : v))
 }
 
 function commitTurbo() {

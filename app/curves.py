@@ -264,6 +264,26 @@ def _parse_brightness(p):
     return v if core.MIN_BRIGHTNESS_PCT <= v <= 100 else None
 
 
+def _parse_cpu_max_mhz(p):
+    """CPU frequency cap (MHz) attached to a profile, or None (not attached)."""
+    v = p.get("cpu_max_mhz") if isinstance(p, dict) else None
+    if isinstance(v, bool) or not isinstance(v, int):
+        return None
+    return v if 100 <= v <= 20000 else None
+
+
+def _parse_screen_levels(p):
+    """Per-screen brightness attached to a profile: {"vendor|product|serial": 0-100}
+    (screens identified by EDID, see display.py), or None if not attached."""
+    v = p.get("screen_levels") if isinstance(p, dict) else None
+    if not isinstance(v, dict):
+        return None
+    out = {k: int(x) for k, x in v.items()
+           if isinstance(k, str) and k and isinstance(x, (int, float))
+           and not isinstance(x, bool) and 0 <= x <= 100}
+    return out or None
+
+
 def _parse_displays(p):
     """Connectors that should be ON when this profile is selected (every
     other connected monitor goes off), or None if not attached. An empty
@@ -291,6 +311,8 @@ def _parse_single_store(data):
                     "sleep_blocked": _parse_bool_or_none(p, "sleep_blocked"),
                     "auto_lock_enabled": _parse_bool_or_none(p, "auto_lock_enabled"),
                     "brightness": _parse_brightness(p),
+                    "cpu_max_mhz": _parse_cpu_max_mhz(p),
+                    "screen_levels": _parse_screen_levels(p),
                     "displays": _parse_displays(p),
                     "night_mode": _parse_bool_or_none(p, "night_mode"),
                 })

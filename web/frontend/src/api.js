@@ -39,6 +39,7 @@ export const api = {
   state: () => request('GET', '/api/state'),
   setFan: (mode) => request('POST', '/api/fan', { mode }),
   setTurbo: (pct) => request('POST', '/api/turbo', { pct }),
+  setCpuClock: (mhz) => request('POST', '/api/cpu-clock', { mhz }),
   setGpuClock: (mhz) => request('POST', '/api/gpu-clock', { mhz }),
   setPowerMode: (mode) => request('POST', '/api/power-mode', { mode }),
   createProfile: () => request('POST', '/api/profiles'),

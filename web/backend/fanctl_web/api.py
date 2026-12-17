@@ -163,6 +163,12 @@ async def set_turbo(body: dict = Body(...)):
     return control.snapshot()
 
 
+@app.post("/api/cpu-clock")
+async def set_cpu_clock(body: dict = Body(...)):
+    await control.set_cpu_max(body.get("mhz"))
+    return control.snapshot()
+
+
 @app.post("/api/gpu-clock")
 async def set_gpu_clock(body: dict = Body(...)):
     await control.set_gpu_clock(body.get("mhz"))

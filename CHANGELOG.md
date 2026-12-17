@@ -4,6 +4,17 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Web: per-screen brightness saved in each profile.** "Enregistrer" now attaches the
+  brightness of EVERY screen (by EDID identity, `screen_levels`) to the profile; selecting the
+  profile puts each known screen back to its level (unknown / unplugged screens are left alone;
+  a second pass 3 s later covers screens still settling after a layout change). Not captured
+  while night mode is on, so night mode cannot leak into a day profile.
+- **Web: CPU frequency cap (MHz), per profile.** New "Fréquence CPU" slider (800 MHz to the top
+  of the range, "AUTO" = no cap) next to the GPU one. It writes `scaling_max_freq` of every
+  cpufreq policy (hybrid CPUs: P-cores and E-cores each stay under their own maximum), is
+  remembered across reboots/container restarts, re-asserted every 30 s if something moves it,
+  and attached to profiles (`cpu_max_mhz`). Combines with the Turbo % (the lowest limit wins).
+  API: `POST /api/cpu-clock {mhz}`.
 - **Web: live brightness for every screen.** The "Écrans & luminosité" panel now has one
   slider per connected screen (laptop backlight, DDC/CI screens, software-veil screens), applied
   in real time while dragging (one request in flight per screen, newest position wins). Only

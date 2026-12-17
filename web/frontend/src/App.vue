@@ -147,15 +147,15 @@
         </div>
         <div class="screens-side">
           <div class="btn-row">
-            <button class="btn" :disabled="!(screensChanged || brightChanged) || applyingScreens" @click="applyScreens">✅ Appliquer</button>
-            <button class="btn" :disabled="!(screensChanged || brightChanged)" @click="resetPending">↩️ Annuler</button>
+            <button class="btn" :disabled="!screensChanged || applyingScreens" @click="applyScreens">✅ Appliquer</button>
+            <button class="btn" :disabled="!screensChanged" @click="resetPending">↩️ Annuler</button>
           </div>
           <div class="btn-row">
             <button class="btn" :disabled="applyingScreens" @click="allScreensOn">💡 Tout allumer</button>
             <button class="btn" title="Relire l'état réel des écrans" @click="refreshDisplays">🔄</button>
           </div>
 
-          <div class="sensor-row"><span><strong>Luminosité par écran</strong> (appliquée avec « Appliquer »)</span></div>
+          <div class="sensor-row"><span><strong>Luminosité par écran</strong> (appliquée au relâchement du curseur)</span></div>
           <p class="help-text" v-if="!screenList.length">Recherche des écrans…</p>
           <div v-for="s in screenList" :key="s.key" class="screen-bright">
             <div class="sensor-row">
@@ -164,7 +164,8 @@
             </div>
             <div class="slider-row">
               <input type="range" :min="s.min" max="100" v-model.number="s.draft"
-                     :disabled="s.backend === 'none'" />
+                     :disabled="s.backend === 'none'" @pointerdown="s.dragging = true" @input="s.dragging = true"
+                     @change="commitScreen(s)" />
               <span class="slider-readout" :class="{ pending: s.draft !== s.level }">{{ s.draft ?? '—' }}%</span>
             </div>
             <p class="help-text" v-if="s.backend === 'none'">{{ s.note }}</p>
@@ -368,7 +369,6 @@ onBeforeUnmount(() => {
   if (displayTimer) clearInterval(displayTimer)
 })
 
-const brightChanged = computed(() => screenList.value.some((s) => s.backend !== 'none' && s.draft !== s.level))
 const screensChanged = computed(() => {
   const on = new Set(displays.value.filter((m) => m.enabled).map((m) => m.connector))
   const want = pendingScreens.value
@@ -376,7 +376,6 @@ const screensChanged = computed(() => {
 })
 
 function resetPending() {
-  screenList.value.forEach((s) => { s.draft = s.level })
   pendingScreens.value = new Set(displays.value.filter((m) => m.enabled).map((m) => m.connector))
   screensDirty.value = false
 }
@@ -406,35 +405,15 @@ function togglePending(connector) {
 
 async function applyScreens() {
   const turningOff = displays.value.filter((m) => m.enabled && !pendingScreens.value.has(m.connector)).length
-  if (screensChanged.value && turningOff
-      && !window.confirm(`Éteindre ${turningOff} écran${turningOff > 1 ? 's' : ''} ?`)) return
-  applyingScreens.value = true
-  try {
-    // 1. screens on/off first (slow, and the layout must have settled before touching brightness)
-    if (screensChanged.value) {
-      await sendScreens([...pendingScreens.value], true)
-      await new Promise((r) => setTimeout(r, 2500))
-      await refreshScreens(true, true)
-    }
-    // 2. then the brightness of every screen the user moved, one after the other
-    for (const s of screenList.value.filter((x) => x.backend !== 'none' && x.draft !== x.level)) {
-      try {
-        await api.setScreenBrightness(s.key, s.draft)
-      } catch (e) {
-        errorMsg.value = e.message || String(e)
-      }
-    }
-    await refreshScreens()
-  } finally {
-    applyingScreens.value = false
-  }
+  if (turningOff && !window.confirm(`Éteindre ${turningOff} écran${turningOff > 1 ? 's' : ''} ?`)) return
+  await sendScreens([...pendingScreens.value])
 }
 
 async function allScreensOn() {
   await sendScreens(displays.value.map((m) => m.connector))
 }
 
-async function sendScreens(list, inner = false) {
+async function sendScreens(list) {
   applyingScreens.value = true
   errorMsg.value = ''
   try {
@@ -443,12 +422,12 @@ async function sendScreens(list, inner = false) {
     applySnapshot(r.state)
     screensDirty.value = false
     resetPending()
-    if (!inner) setTimeout(() => refreshScreens(), 2500)
+    setTimeout(() => refreshScreens(), 2500)
   } catch (e) {
     errorMsg.value = e.message || String(e)
     await refreshDisplays()
   } finally {
-    if (!inner) applyingScreens.value = false
+    applyingScreens.value = false
   }
 }
 
@@ -458,18 +437,43 @@ function backendLabel(s) {
     : s.backend === 'dim' ? 'voile' : 'non réglable'
 }
 
-async function refreshScreens(refresh = false, keepDrafts = false) {
+async function refreshScreens(refresh = false) {
   try {
     const v = await api.screens(refresh)
-    // A slider the user moved but did not apply yet keeps its draft; the rest follows the real level.
+    // A slider being dragged, or just released and not confirmed yet, keeps what the user shows.
     const old = new Map(screenList.value.map((s) => [s.key, s]))
     screenList.value = v.screens.map((s) => {
       const o = old.get(s.key)
-      const pending = o && o.draft !== o.level
-      return { ...s, draft: pending ? o.draft : s.level }
+      const hold = o && (o.dragging || Date.now() < (o.holdUntil || 0) || sending.has(s.key))
+      return { ...s, draft: hold ? o.draft : s.level, dragging: hold ? o.dragging : false, holdUntil: o?.holdUntil || 0 }
     })
   } catch {
     /* the list stays as it was; a failed poll isn't worth a banner */
+  }
+}
+
+// Brightness goes to the screen when the slider is RELEASED (not at every % while dragging).
+// One request per screen at a time: a second release during a slow one just replaces the value to send.
+const sending = new Set()
+const nextLevel = {}
+async function commitScreen(s) {
+  s.dragging = false
+  s.holdUntil = Date.now() + 4000
+  nextLevel[s.key] = s.draft
+  if (sending.has(s.key)) return
+  sending.add(s.key)
+  try {
+    while (nextLevel[s.key] !== undefined) {
+      const v = nextLevel[s.key]
+      delete nextLevel[s.key]
+      const r = await api.setScreenBrightness(s.key, v)
+      s.level = r.pct
+    }
+  } catch (e) {
+    errorMsg.value = e.message || String(e)
+  } finally {
+    sending.delete(s.key)
+    s.holdUntil = Date.now() + 1500
   }
 }
 

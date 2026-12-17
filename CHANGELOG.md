@@ -4,9 +4,10 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
-- **Web: brightness is applied with "Appliquer" again, not live.** The per-screen sliders now
-  only change a draft (orange value = pending); "Appliquer" switches screens on/off first, waits
-  for the layout, then sets the brightness of every screen that was moved. "Annuler" drops both.
+- **Web: brightness is sent when the slider is RELEASED.** The first version sent a request at
+  every % while dragging (slow DDC / veil writes piling up, the slider fighting the refresh); now
+  the value stays a local draft during the drag and one request goes out on release, one at a time
+  per screen. "Appliquer" is only for switching screens on/off.
 - **Web: sliders no longer jump back while being set.** Turbo, CPU and GPU sliders ignore
   snapshots still in flight for 4 s after release (and also react to keyboard/touch input).
 - **Web: per-screen brightness saved in each profile.** "Enregistrer" now attaches the

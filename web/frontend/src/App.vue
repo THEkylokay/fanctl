@@ -58,7 +58,7 @@
         <h2>Turbo CPU</h2>
         <div class="turbo-row">
           <input type="range" min="0" max="100" v-model.number="turboDraft"
-                 @pointerdown="draggingTurbo = true" @change="commitTurbo" />
+                 @pointerdown="draggingTurbo = true" @input="draggingTurbo = true" @change="commitTurbo" />
           <span class="turbo-readout">{{ turboDraft === 0 ? 'OFF' : turboDraft + '%' }}</span>
         </div>
         <p class="help-text">0 désactive le Turbo Boost. Le pilote ne descend jamais sous {{ state.min_perf_pct }}%.</p>
@@ -69,7 +69,7 @@
         <h2>Fréquence CPU</h2>
         <div class="turbo-row">
           <input type="range" :min="state.cpu_clock_min" :max="state.cpu_clock_max" step="100" v-model.number="cpuDraft"
-                 @pointerdown="draggingCpu = true" @change="commitCpu" />
+                 @pointerdown="draggingCpu = true" @input="draggingCpu = true" @change="commitCpu" />
           <span class="turbo-readout">{{ cpuDraft >= state.cpu_clock_max ? 'AUTO' : cpuDraft + ' MHz' }}</span>
         </div>
         <p class="help-text">Plafonne la fréquence max de tous les cœurs (les cœurs économes E-cores ne dépassent de toute façon
@@ -82,7 +82,7 @@
         <h2>Fréquence GPU</h2>
         <div class="turbo-row">
           <input type="range" :min="gpuMin" :max="state.gpu_clock_max" step="15" v-model.number="gpuDraft"
-                 @pointerdown="draggingGpu = true" @change="commitGpu" />
+                 @pointerdown="draggingGpu = true" @input="draggingGpu = true" @change="commitGpu" />
           <span class="turbo-readout">{{ gpuDraft >= state.gpu_clock_max ? 'AUTO' : gpuDraft + ' MHz' }}</span>
         </div>
         <p class="help-text">Plafonne la fréquence max du GPU (moins de chaleur, moins de FPS). À fond = pas de limite.
@@ -147,15 +147,15 @@
         </div>
         <div class="screens-side">
           <div class="btn-row">
-            <button class="btn" :disabled="!screensChanged || applyingScreens" @click="applyScreens">✅ Appliquer</button>
-            <button class="btn" :disabled="!screensChanged" @click="resetPending">↩️ Annuler</button>
+            <button class="btn" :disabled="!(screensChanged || brightChanged) || applyingScreens" @click="applyScreens">✅ Appliquer</button>
+            <button class="btn" :disabled="!(screensChanged || brightChanged)" @click="resetPending">↩️ Annuler</button>
           </div>
           <div class="btn-row">
             <button class="btn" :disabled="applyingScreens" @click="allScreensOn">💡 Tout allumer</button>
             <button class="btn" title="Relire l'état réel des écrans" @click="refreshDisplays">🔄</button>
           </div>
 
-          <div class="sensor-row"><span><strong>Luminosité par écran</strong> (appliquée en direct)</span></div>
+          <div class="sensor-row"><span><strong>Luminosité par écran</strong> (appliquée avec « Appliquer »)</span></div>
           <p class="help-text" v-if="!screenList.length">Recherche des écrans…</p>
           <div v-for="s in screenList" :key="s.key" class="screen-bright">
             <div class="sensor-row">
@@ -163,9 +163,9 @@
               <span class="screen-kind" :class="{ veil: s.backend === 'dim' }">{{ backendLabel(s) }}</span>
             </div>
             <div class="slider-row">
-              <input type="range" :min="s.min" max="100" :value="s.level ?? 100"
-                     :disabled="s.backend === 'none'" @input="onScreenInput(s, $event)" />
-              <span class="slider-readout">{{ s.level ?? '—' }}%</span>
+              <input type="range" :min="s.min" max="100" v-model.number="s.draft"
+                     :disabled="s.backend === 'none'" />
+              <span class="slider-readout" :class="{ pending: s.draft !== s.level }">{{ s.draft ?? '—' }}%</span>
             </div>
             <p class="help-text" v-if="s.backend === 'none'">{{ s.note }}</p>
           </div>
@@ -254,6 +254,10 @@ const turboDraft = ref(0)
 const gpuDraft = ref(3105)
 const cpuDraft = ref(5500)
 let draggingCpu = false
+// After a slider is released, snapshots that were already in flight still carry the OLD value: ignore
+// them for a few seconds so the knob stays where the user put it instead of jumping back and forth.
+const holdUntil = { turbo: 0, cpu: 0, gpu: 0 }
+const HOLD_MS = 4000
 const gpuMin = 600
 const editingPoints = ref([])
 const dirty = ref(false)
@@ -269,8 +273,6 @@ const pendingScreens = ref(new Set())
 const screensDirty = ref(false)
 const applyingScreens = ref(false)
 const screenList = ref([])
-const busyScreens = new Set()
-const screenQueue = {}
 let stopWatch = null
 let displayTimer = null
 let draggingTurbo = false
@@ -341,9 +343,9 @@ function applySnapshot(snapshot) {
   if (!snapshot) return
   const hadProfile = state.value?.selected_id
   state.value = snapshot
-  if (!draggingTurbo) turboDraft.value = snapshot.turbo_value ?? 0
-  if (!draggingCpu && snapshot.cpu_clock_max) cpuDraft.value = snapshot.cpu_clock_cap ?? snapshot.cpu_clock_max
-  if (!draggingGpu) gpuDraft.value = snapshot.gpu_clock_cap ?? snapshot.gpu_clock_max
+  if (!draggingTurbo && Date.now() > holdUntil.turbo) turboDraft.value = snapshot.turbo_value ?? 0
+  if (!draggingCpu && Date.now() > holdUntil.cpu && snapshot.cpu_clock_max) cpuDraft.value = snapshot.cpu_clock_cap ?? snapshot.cpu_clock_max
+  if (!draggingGpu && Date.now() > holdUntil.gpu) gpuDraft.value = snapshot.gpu_clock_cap ?? snapshot.gpu_clock_max
   if (hadProfile !== snapshot.selected_id) syncEditingPoints()
 }
 
@@ -357,7 +359,7 @@ onMounted(() => {
   displayTimer = setInterval(() => {
     if (document.visibilityState === 'visible' && !applyingScreens.value) {
       refreshDisplays()
-      if (!busyScreens.size) refreshScreens()
+      if (!applyingScreens.value) refreshScreens()
     }
   }, 20000)
 })
@@ -366,6 +368,7 @@ onBeforeUnmount(() => {
   if (displayTimer) clearInterval(displayTimer)
 })
 
+const brightChanged = computed(() => screenList.value.some((s) => s.backend !== 'none' && s.draft !== s.level))
 const screensChanged = computed(() => {
   const on = new Set(displays.value.filter((m) => m.enabled).map((m) => m.connector))
   const want = pendingScreens.value
@@ -373,6 +376,7 @@ const screensChanged = computed(() => {
 })
 
 function resetPending() {
+  screenList.value.forEach((s) => { s.draft = s.level })
   pendingScreens.value = new Set(displays.value.filter((m) => m.enabled).map((m) => m.connector))
   screensDirty.value = false
 }
@@ -402,15 +406,35 @@ function togglePending(connector) {
 
 async function applyScreens() {
   const turningOff = displays.value.filter((m) => m.enabled && !pendingScreens.value.has(m.connector)).length
-  if (turningOff && !window.confirm(`Éteindre ${turningOff} écran${turningOff > 1 ? 's' : ''} ?`)) return
-  await sendScreens([...pendingScreens.value])
+  if (screensChanged.value && turningOff
+      && !window.confirm(`Éteindre ${turningOff} écran${turningOff > 1 ? 's' : ''} ?`)) return
+  applyingScreens.value = true
+  try {
+    // 1. screens on/off first (slow, and the layout must have settled before touching brightness)
+    if (screensChanged.value) {
+      await sendScreens([...pendingScreens.value], true)
+      await new Promise((r) => setTimeout(r, 2500))
+      await refreshScreens(true, true)
+    }
+    // 2. then the brightness of every screen the user moved, one after the other
+    for (const s of screenList.value.filter((x) => x.backend !== 'none' && x.draft !== x.level)) {
+      try {
+        await api.setScreenBrightness(s.key, s.draft)
+      } catch (e) {
+        errorMsg.value = e.message || String(e)
+      }
+    }
+    await refreshScreens()
+  } finally {
+    applyingScreens.value = false
+  }
 }
 
 async function allScreensOn() {
   await sendScreens(displays.value.map((m) => m.connector))
 }
 
-async function sendScreens(list) {
+async function sendScreens(list, inner = false) {
   applyingScreens.value = true
   errorMsg.value = ''
   try {
@@ -419,13 +443,12 @@ async function sendScreens(list) {
     applySnapshot(r.state)
     screensDirty.value = false
     resetPending()
-    // the backend puts each screen's remembered brightness back once the layout settled
-    setTimeout(() => refreshScreens(), 2500)
+    if (!inner) setTimeout(() => refreshScreens(), 2500)
   } catch (e) {
     errorMsg.value = e.message || String(e)
     await refreshDisplays()
   } finally {
-    applyingScreens.value = false
+    if (!inner) applyingScreens.value = false
   }
 }
 
@@ -435,42 +458,18 @@ function backendLabel(s) {
     : s.backend === 'dim' ? 'voile' : 'non réglable'
 }
 
-async function refreshScreens(refresh = false) {
+async function refreshScreens(refresh = false, keepDrafts = false) {
   try {
     const v = await api.screens(refresh)
-    // A slider being dragged keeps what the user is showing, not the (older) server value.
-    const mine = new Map(screenList.value.map((s) => [s.key, s.level]))
-    screenList.value = v.screens.map((s) => (busyScreens.has(s.key) ? { ...s, level: mine.get(s.key) } : s))
+    // A slider the user moved but did not apply yet keeps its draft; the rest follows the real level.
+    const old = new Map(screenList.value.map((s) => [s.key, s]))
+    screenList.value = v.screens.map((s) => {
+      const o = old.get(s.key)
+      const pending = o && o.draft !== o.level
+      return { ...s, draft: pending ? o.draft : s.level }
+    })
   } catch {
     /* the list stays as it was; a failed poll isn't worth a banner */
-  }
-}
-
-// Live brightness: every move is sent right away, but only one request per screen is in flight —
-// while it runs, newer positions replace each other, so a slow DDC screen just follows the
-// slider at its own pace instead of queueing hundreds of writes.
-function onScreenInput(s, event) {
-  s.level = Number(event.target.value)
-  sendScreenLevel(s.key, s.level)
-}
-
-async function sendScreenLevel(key, pct) {
-  const q = (screenQueue[key] ||= { inflight: false, pending: null })
-  q.pending = pct
-  if (q.inflight) return
-  q.inflight = true
-  busyScreens.add(key)
-  try {
-    while (q.pending !== null) {
-      const v = q.pending
-      q.pending = null
-      await api.setScreenBrightness(key, v)
-    }
-  } catch (e) {
-    errorMsg.value = e.message || String(e)
-  } finally {
-    q.inflight = false
-    busyScreens.delete(key)
   }
 }
 
@@ -496,18 +495,21 @@ function setPowerMode(mode) { applyState(() => api.setPowerMode(mode)) }
 
 function commitGpu() {
   draggingGpu = false
+  holdUntil.gpu = Date.now() + HOLD_MS
   const v = gpuDraft.value
   applyState(() => api.setGpuClock(v >= state.value.gpu_clock_max ? null : v))
 }
 
 function commitCpu() {
   draggingCpu = false
+  holdUntil.cpu = Date.now() + HOLD_MS
   const v = cpuDraft.value
   applyState(() => api.setCpuClock(v >= state.value.cpu_clock_max ? null : v))
 }
 
 function commitTurbo() {
   draggingTurbo = false
+  holdUntil.turbo = Date.now() + HOLD_MS
   applyState(() => api.setTurbo(turboDraft.value))
 }
 

@@ -210,3 +210,5 @@ footer.pagefoot { text-align: center; color: var(--muted); font-size: 11px; marg
 .screen-conn { color: var(--muted); font-size: 11px; margin-left: 6px; }
 .screen-kind { font-size: 11px; color: var(--muted); }
 .screen-kind.veil { color: var(--warn); }
+
+.slider-readout.pending { color: var(--warn); }

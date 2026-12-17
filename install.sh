@@ -30,6 +30,12 @@ install -m 0644 "$SCRIPT_DIR/app/settings.py" /usr/lib/fanctl/settings.py
 install -m 0644 "$SCRIPT_DIR/app/helper.py"  /usr/lib/fanctl/helper.py
 install -m 0644 "$SCRIPT_DIR/app/gui.py"    /usr/lib/fanctl/gui.py
 install -m 0644 "$SCRIPT_DIR/app/cli.py"    /usr/lib/fanctl/cli.py
+install -m 0644 "$SCRIPT_DIR/app/display.py"        /usr/lib/fanctl/display.py
+install -m 0644 "$SCRIPT_DIR/app/screens_window.py" /usr/lib/fanctl/screens_window.py
+# GNOME Shell extension for the per-screen software veil (screens behind DisplayLink have no DDC/CI).
+# GNOME on Wayland only discovers new extensions at login: log out and in once, then fanctl enables it.
+install -d /usr/share/gnome-shell/extensions/fanctl-dim@kylokay.local
+install -m 0644 "$SCRIPT_DIR"/share/gnome-shell/extensions/fanctl-dim@kylokay.local/*.js* /usr/share/gnome-shell/extensions/fanctl-dim@kylokay.local/
 
 # /usr/bin, not /usr/local/bin: the .deb installs here too, and /usr/local/bin
 # comes first on PATH — an old copy left there once shadowed a newer install

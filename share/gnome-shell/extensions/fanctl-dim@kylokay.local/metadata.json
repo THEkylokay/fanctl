@@ -1,0 +1,7 @@
+{
+  "uuid": "fanctl-dim@kylokay.local",
+  "name": "fanctl Dim",
+  "description": "Voile d'assombrissement par écran (écrans sans DDC/CI, ex. DisplayLink), piloté par fanctl via D-Bus org.fanctl.Dim.",
+  "shell-version": ["49", "50"],
+  "version": 1
+}

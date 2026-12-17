@@ -39,6 +39,10 @@ install -m 0644 "$ROOT/app/settings.py" "$STAGE/usr/lib/fanctl/settings.py"
 install -m 0644 "$ROOT/app/helper.py"  "$STAGE/usr/lib/fanctl/helper.py"
 install -m 0644 "$ROOT/app/gui.py"    "$STAGE/usr/lib/fanctl/gui.py"
 install -m 0644 "$ROOT/app/cli.py"    "$STAGE/usr/lib/fanctl/cli.py"
+install -m 0644 "$ROOT/app/display.py"        "$STAGE/usr/lib/fanctl/display.py"
+install -m 0644 "$ROOT/app/screens_window.py" "$STAGE/usr/lib/fanctl/screens_window.py"
+install -d "$STAGE/usr/share/gnome-shell/extensions/fanctl-dim@kylokay.local"
+install -m 0644 "$ROOT"/share/gnome-shell/extensions/fanctl-dim@kylokay.local/*.js* "$STAGE/usr/share/gnome-shell/extensions/fanctl-dim@kylokay.local/"
 
 # launcher, desktop entry, icon
 install -m 0755 "$ROOT/bin/fanctl"          "$STAGE/usr/bin/fanctl"
@@ -69,6 +73,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Depends: python3 (>= 3.10), python3-tk, pkexec | policykit-1
+Recommends: python3-gi, ddcutil, libglib2.0-bin
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
 Description: Fan mode, a custom fan curve, and CPU turbo control for HP Victus 16

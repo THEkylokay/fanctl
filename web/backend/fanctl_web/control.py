@@ -22,6 +22,7 @@ import time
 from . import fanctl_core  # noqa: F401  (sets up sys.path, see that module)
 import core
 import curves
+import display
 import sensors
 import settings
 
@@ -45,7 +46,19 @@ UNSTICK_MAX_ATTEMPTS = 3
 
 
 NIGHT_PROFILE_NAME = "night mode"
+BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"  # kernel-wide: same value inside the container
+BOOT_PROFILE_DELAY_S = 5.0  # let hwmon / D-Bus settle before the boot-time profile
 ERROR_TTL_SECONDS = 60.0
+
+# Pause between two monitors being switched off, and how long to wait for the
+# desktop to answer again after each one. Dropping several monitors in ONE
+# ApplyMonitorsConfig (perf -> night mode: 4 screens -> 1) has crashed GNOME
+# Shell with SIGSEGV in libmutter's meta_monitor_mode_foreach_crtc (frame
+# clock dispatching for an output that was just torn down; the two DisplayLink
+# "evdi" screens make it worse), taking the whole user session down with it.
+# Switching them off one at a time, letting the compositor finish its frames
+# and checking it still answers in between, avoids that window.
+DISPLAY_DROP_SETTLE_S = 2.5
 
 
 class ControlError(Exception):
@@ -77,11 +90,20 @@ class FanController:
         self._last_unstick_attempt: float | None = None
         self._unstick_attempts = 0
 
-        saved_night = settings.load()["night_mode"]
+        saved = settings.load()
+        self._default_profile_id: str | None = saved["default_profile_id"]
+        if self._default_profile_id not in {p["id"] for p in self.profiles}:
+            self._default_profile_id = None
+
+        saved_night = saved["night_mode"]
         self._night_mode_active = bool(saved_night and saved_night.get("active"))
 
         self._lock = asyncio.Lock()
         self._display_lock = asyncio.Lock()
+        self._screens_lock = asyncio.Lock()      # one discovery at a time (ddcutil is slow)
+        self._screens: list = []                 # last discovery (display.Screen objects)
+        self._screens_sig = None                 # what the last restore of saved levels was done for
+        self._screen_locks: dict[str, asyncio.Lock] = {}
         self._task: asyncio.Task | None = None
         self._on_tick = None  # optional callback(snapshot) set by api.py for SSE
 
@@ -104,10 +126,41 @@ class FanController:
         self._on_tick = on_tick
         self._apply_startup_settings()
         self._task = asyncio.create_task(self._tick_loop())
+        self._boot_task = asyncio.create_task(self._apply_boot_profile())
+        self._screens_task = asyncio.create_task(self._screens_watch())
 
     async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
+        for t in (self._task, getattr(self, "_boot_task", None), getattr(self, "_screens_task", None)):
+            if t is not None:
+                t.cancel()
+
+    async def _apply_boot_profile(self) -> None:
+        """Once per PC boot (not per container restart), select the profile the
+        user marked as the startup default. The kernel boot id tells the two
+        apart; the very first run only records it, so enabling this feature
+        never changes the live settings by itself."""
+        try:
+            with open(BOOT_ID_PATH) as f:
+                boot_id = f.read().strip()
+        except OSError:
+            return
+        last = settings.load()["last_boot_id"]
+        if boot_id == last:
+            return
+        settings.save(last_boot_id=boot_id)  # before applying: never retry in a loop
+        if last is None or self._default_profile_id is None:
+            return
+        await asyncio.sleep(BOOT_PROFILE_DELAY_S)
+        if self._profile(self._default_profile_id) is None:
+            return
+        log.info("boot: applying default profile %s", self._default_profile_id)
+        await self._soft("Profil par défaut", self.select_profile(self._default_profile_id))
+
+    async def set_default_profile(self, profile_id: str | None) -> None:
+        if profile_id is not None and self._profile(profile_id) is None:
+            raise ControlError("no such profile")
+        self._default_profile_id = profile_id
+        settings.save(default_profile_id=profile_id)
 
     def _apply_startup_settings(self) -> None:
         """Re-apply whatever was last chosen, same reasoning as gui.py's
@@ -486,19 +539,72 @@ class FanController:
             if not want:
                 raise ControlError("garde au moins un écran allumé")
             known = self._remember_if_complete(mons)
-            spec = []
-            for m in mons:
-                g = known.get(m["connector"]) or (m if m["enabled"] else {})
-                spec.append({"connector": m["connector"], "enabled": m["connector"] in want,
-                             "x": g.get("x"), "y": g.get("y"), "scale": g.get("scale", 1.0),
-                             "transform": g.get("transform", 0), "primary": g.get("primary", False),
-                             "mode_id": g.get("mode_id")})
-            try:
-                after = await asyncio.to_thread(core.apply_displays, spec)
-            except ValueError as exc:
-                raise ControlError(str(exc)) from exc
-            if set(after) != set(want):
-                raise ControlError("le bureau a ignoré la configuration (actifs : %s)" % ", ".join(sorted(after)))
+
+            def spec_for(on: set) -> list[dict]:
+                out = []
+                for m in mons:
+                    g = known.get(m["connector"]) or (m if m["enabled"] else {})
+                    out.append({"connector": m["connector"], "enabled": m["connector"] in on,
+                                "x": g.get("x"), "y": g.get("y"), "scale": g.get("scale", 1.0),
+                                "transform": g.get("transform", 0), "primary": g.get("primary", False),
+                                "mode_id": g.get("mode_id")})
+                return out
+
+            async def apply(on: set) -> list[str]:
+                try:
+                    after = await asyncio.to_thread(core.apply_displays, spec_for(on))
+                except ValueError as exc:
+                    raise ControlError(str(exc)) from exc
+                if set(after) != set(on):
+                    raise ControlError("le bureau a ignoré la configuration (actifs : %s)"
+                                       % ", ".join(sorted(after)))
+                return after
+
+            now_on = [m["connector"] for m in mons if m["enabled"]]
+            to_drop = [c for c in now_on if c not in want]
+            if to_drop:
+                # Switching a monitor off while something captures the screen
+                # (OBS, a portal screenshare) crashed GNOME Shell with SIGSEGV
+                # and took the whole login session down (2026-12-14 23:14).
+                # Refuse instead; and if the desktop can't even say, refuse too.
+                casts = await asyncio.to_thread(core.active_casts)
+                if casts is None:
+                    raise ControlError("impossible de savoir si une capture d'écran est active : "
+                                       "écrans laissés tels quels par sécurité")
+                if casts:
+                    raise ControlError("une capture d'écran est active (OBS ?) : écrans laissés allumés, "
+                                       "sinon GNOME Shell plante et la session est perdue — "
+                                       "arrête la capture puis réessaie")
+            if len(to_drop) > 1:
+                # Never drop more than one monitor per compositor reconfiguration
+                # (see DISPLAY_DROP_SETTLE_S). External screens go first and the
+                # laptop panel last; each step must leave the desktop answering
+                # before the next one starts, otherwise stop right there with
+                # the remaining screens still on.
+                # Order: DisplayLink/evdi screens first, then the others, the
+                # primary one and the laptop panel last.
+                builtin = {m["connector"] for m in mons if m["builtin"]}
+                primary = {c for c, g in known.items() if g.get("primary")}
+                to_drop.sort(key=lambda c: (c in builtin, c in primary, not c.startswith("DVI")))
+                on = set(now_on)
+                for conn in to_drop[:-1]:
+                    if await asyncio.to_thread(core.active_casts) != 0:
+                        raise ControlError("une capture d'écran vient de démarrer : arrêt avant "
+                                           "d'éteindre %s" % conn)
+                    on.discard(conn)
+                    await apply(on)
+                    await asyncio.sleep(DISPLAY_DROP_SETTLE_S)
+                    if await asyncio.to_thread(core.get_displays) is None:
+                        raise ControlError("le bureau ne répond plus après l'extinction de %s : "
+                                           "arrêt avant d'éteindre les autres écrans" % conn)
+            if to_drop and await asyncio.to_thread(core.active_casts) != 0:
+                raise ControlError("une capture d'écran vient de démarrer : arrêt avant "
+                                   "d'éteindre les derniers écrans")
+            await apply(set(want))
+        # The layout just changed: the software veil is keyed by position, so put every
+        # screen's remembered brightness back where it belongs, without delaying the answer.
+        asyncio.get_running_loop().call_later(
+            1.5, lambda: asyncio.ensure_future(self._screens_refresh()))
         return await self.displays_view()
 
     async def _apply_enabled(self, enabled: list[str]) -> None:
@@ -513,6 +619,67 @@ class FanController:
         if not want or want == {m["connector"] for m in mons if m["enabled"]}:
             return
         await self.set_displays(sorted(want))
+
+    # -- per-screen brightness (display.py: laptop backlight, DDC/CI, software veil) -------
+    SCREENS_WATCH_SECONDS = 12
+
+    async def _screens_refresh(self, refresh: bool = False) -> list:
+        """(Re)discover the screens. Whenever the set of screens, their positions or what can
+        control them changed (login, hot-plug, layout change, veil extension coming up), the
+        remembered level of every DDC / veil screen is put back, by EDID identity."""
+        async with self._screens_lock:
+            def work():
+                screens = display.discover(refresh=refresh)
+                sig = frozenset((s.key, s.connector, s.backend, s.x, s.y) for s in screens)
+                if sig != self._screens_sig:
+                    display.restore_saved(screens)
+                    self._screens_sig = sig
+                return screens
+            self._screens = await asyncio.to_thread(work)
+            return self._screens
+
+    async def _screens_watch(self) -> None:
+        try:
+            await asyncio.sleep(3)
+            while True:
+                try:
+                    await self._screens_refresh()
+                except Exception as exc:  # keep watching whatever happens
+                    log.warning("screens watch: %s", exc)
+                await asyncio.sleep(self.SCREENS_WATCH_SECONDS)
+        except asyncio.CancelledError:
+            return
+
+    @staticmethod
+    def _screen_json(s) -> dict:
+        return {"key": s.key, "connector": s.connector, "name": s.name, "backend": s.backend,
+                "level": None if s.level is None else round(s.level * 100),
+                "min": round(s.min_level * 100), "primary": s.primary, "builtin": s.builtin,
+                "note": s.note}
+
+    async def screens_view(self, refresh: bool = False) -> dict:
+        try:
+            screens = await self._screens_refresh(refresh)
+        except Exception as exc:
+            raise ControlError("écrans injoignables : %s" % exc) from exc
+        return {"screens": [self._screen_json(s) for s in sorted(screens, key=lambda s: (s.x, s.y))]}
+
+    async def set_screen_level(self, key: str, pct: float) -> int:
+        screen = next((s for s in self._screens if s.key == key), None)
+        if screen is None:   # screens changed since the last look
+            screens = await self._screens_refresh()
+            screen = next((s for s in screens if s.key == key), None)
+        if screen is None:
+            raise ControlError("écran introuvable (débranché ?)")
+        if screen.backend == "none":
+            raise ControlError(screen.note or "cet écran n'est pas réglable")
+        lock = self._screen_locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            try:
+                await asyncio.to_thread(display.set_level, screen, pct / 100.0)
+            except Exception as exc:
+                raise ControlError("%s : %s" % (screen.name, exc)) from exc
+        return round(screen.level * 100)
 
     async def set_brightness(self, pct: int, *, only_if_changed: bool = False) -> None:
         if only_if_changed and await asyncio.to_thread(core.get_brightness) == pct:
@@ -614,6 +781,8 @@ class FanController:
         if self._profile(profile_id) is None:
             raise ControlError("no such profile")
         self.profiles = [p for p in self.profiles if p["id"] != profile_id]
+        if profile_id == self._default_profile_id:
+            await self.set_default_profile(None)
         if profile_id == self.selected_id:
             self.selected_id = self.profiles[0]["id"] if self.profiles else None
             if not self.profiles and self.curve_active:
@@ -784,5 +953,6 @@ class FanController:
             "has_night_profile": self._find_night_profile(self.profiles) is not None,
             "profiles": self.profiles,
             "selected_id": self.selected_id,
+            "default_profile_id": self._default_profile_id,
             "last_error": self._last_error,
         }

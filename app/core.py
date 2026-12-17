@@ -446,7 +446,7 @@ def set_brightness(pct):
 #    hotplug/boot for this set of monitors, i.e. night mode silently outliving
 #    the session. Temporary falls back to the user's own saved layout.
 _MUTTER_SCRIPT = r"""
-import asyncio, json, sys
+import asyncio, json, re, sys
 from dbus_next.aio import MessageBus
 from dbus_next import BusType, Message
 
@@ -538,6 +538,23 @@ def layout(items):
 async def main():
     bus = await asyncio.wait_for(MessageBus(bus_type=BusType.SESSION).connect(), timeout=5)
     action = sys.argv[1]
+    if action == "casts":
+        # Live screen-cast / remote-desktop sessions (OBS, portals, ...):
+        # Mutter exports one object per session under .../Session.
+        async def kids(dest, path):
+            try:
+                r = await asyncio.wait_for(bus.call(Message(
+                    destination=dest, path=path, member="Introspect",
+                    interface="org.freedesktop.DBus.Introspectable")), timeout=5)
+                return re.findall(r'<node name="([^"]+)"', r.body[0])
+            except Exception:
+                return []
+        n = 0
+        for d, p in (("org.gnome.Mutter.ScreenCast", "/org/gnome/Mutter/ScreenCast/Session"),
+                     ("org.gnome.Mutter.RemoteDesktop", "/org/gnome/Mutter/RemoteDesktop/Session")):
+            n += len(await kids(d, p))
+        print(json.dumps({"casts": n}))
+        return
     serial, mons = parse((await call(bus, "GetCurrentState")).body)
     if action == "info":
         print(json.dumps({"monitors": [{k: v for k, v in m.items() if k != "_modes"} for m in mons]}))
@@ -604,6 +621,19 @@ def get_displays():
     only when enabled}], or None if the session bus isn't reachable."""
     try:
         return json.loads(_session_mutter("info"))["monitors"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def active_casts():
+    """Number of live screen-cast / remote-desktop sessions on the desktop
+    (OBS capturing a monitor, a portal screenshare...), or None if unknown.
+    Switching a captured monitor off tears that stream down inside GNOME
+    Shell, and the shell has segfaulted doing so — taking the whole login
+    session (every app and agent) with it. Callers must not drop monitors
+    while this is > 0."""
+    try:
+        return int(json.loads(_session_mutter("casts"))["casts"])
     except (OSError, ValueError, KeyError):
         return None
 

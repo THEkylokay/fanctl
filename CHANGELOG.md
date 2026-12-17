@@ -2,6 +2,47 @@
 
 All notable changes to fanctl, in reverse-chronological order (newest first).
 
+## Unreleased
+
+- **Web: live brightness for every screen.** The "Écrans & luminosité" panel now has one
+  slider per connected screen (laptop backlight, DDC/CI screens, software-veil screens), applied
+  in real time while dragging (one request in flight per screen, newest position wins). Only
+  switching screens on/off still needs the "Appliquer" button. Works for any screens: they are
+  found through Mutter, take the best back-end they support, and are identified by EDID
+  (vendor|product|serial) instead of connector/position. Levels are remembered in
+  `settings.json` (`screen_levels`) and put back by a background watcher after a login, a
+  hot-plug, a layout change or when the veil extension comes up. API: `GET /api/screens[?refresh=1]`,
+  `POST /api/screens/brightness {key, pct}`. The container now ships `ddcutil` and `gdbus`
+  (`libglib2.0-bin`); `app/display.py` no longer needs PyGObject for brightness (it talks D-Bus
+  through `gdbus`, as the session user via `setpriv` when run as root).
+- **Desktop app: per-screen brightness ("Screens" button + `fanctl screens`).** One slider
+  per connected screen, picked per screen by `app/display.py`: laptop panel through Mutter's
+  `SetBacklight`; external screens that answer DDC/CI through `ddcutil` (VCP 0x10, real
+  backlight); everything else through a software veil. Screens behind a DisplayLink dock
+  (USB-C -> HDMI) cannot be reached by ddcutil (DisplayLink forwards no DDC/CI, its I2C bus only
+  serves the EDID) and their virtual CRTCs have no gamma ramp, so the veil is a GNOME Shell
+  extension (`share/gnome-shell/extensions/fanctl-dim@kylokay.local`, D-Bus `org.fanctl.Dim`)
+  that darkens the picture; the backlight stays at full power. The extension is only discovered
+  at the next login on Wayland. CLI: `fanctl screens`, `fanctl screens set <connector|name> <0-100>`.
+- **Web: default profile at PC startup.** A "☆ Définir par défaut" button in the
+  Profiles panel marks one profile (shown with a ★ on its tab) that is selected
+  once per PC boot, ~5 s after the container starts. The kernel boot id decides:
+  a container restart or rebuild never re-applies it, and the first run after
+  enabling the feature only records the boot id. Stored in `settings.json`
+  (`default_profile_id`, `last_boot_id`), cleared automatically if the profile is deleted.
+- **Web: screens are now switched off one at a time.** Selecting a profile that
+  drops several monitors at once (perf -> night mode: 4 screens -> 1) used to send
+  a single `ApplyMonitorsConfig`, which crashed GNOME Shell (SIGSEGV in libmutter,
+  `meta_monitor_mode_foreach_crtc`) and killed the whole session. External screens
+  now go first, the laptop panel last, with a 2.5 s pause and a "does the desktop
+  still answer?" check between each; on no answer it stops with the rest still on.
+- **Web: no screen switch-off while a screen capture is active.** The one-at-a-time
+  drop was not enough: with OBS capturing a monitor, switching it off tore the stream
+  down inside GNOME Shell, which segfaulted again (2026-12-14 23:14, session lost).
+  fanctl now refuses to drop any monitor while a ScreenCast/RemoteDesktop session
+  exists (re-checked before every step), with an explicit message; the profile's other
+  settings still apply. DisplayLink screens go first, the primary one last.
+
 ## 3.1.0
 
 - **Smooth fan curves**: the profile curve and the safety floor are now monotone

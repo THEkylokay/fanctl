@@ -236,6 +236,21 @@ async def set_displays(body: dict = Body(...)):
     return {"displays": view, "state": control.snapshot()}
 
 
+@app.get("/api/screens")
+async def get_screens(refresh: int = 0):
+    return await control.screens_view(refresh=bool(refresh))
+
+
+@app.post("/api/screens/brightness")
+async def set_screen_brightness(body: dict = Body(...)):
+    key, pct = body.get("key"), body.get("pct")
+    if not isinstance(key, str) or not key:
+        raise ControlError("key must be a screen key")
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not 0 <= pct <= 100:
+        raise ControlError("pct must be a number 0-100")
+    return {"key": key, "pct": await control.set_screen_level(key, float(pct))}
+
+
 @app.post("/api/brightness")
 async def set_brightness(body: dict = Body(...)):
     pct = body.get("pct")
@@ -264,6 +279,15 @@ async def create_profile():
 @app.post("/api/profiles/{profile_id}/select")
 async def select_profile(profile_id: str):
     await control.select_profile(profile_id)
+    return control.snapshot()
+
+
+@app.put("/api/default-profile")
+async def set_default_profile(body: dict = Body(...)):
+    pid = body.get("id")
+    if pid is not None and not isinstance(pid, str):
+        raise ControlError("id must be a profile id or null")
+    await control.set_default_profile(pid)
     return control.snapshot()
 
 

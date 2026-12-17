@@ -44,6 +44,7 @@ export const api = {
   createProfile: () => request('POST', '/api/profiles'),
   selectProfile: (id) => request('POST', `/api/profiles/${encodeURIComponent(id)}/select`),
   updateProfile: (id, body) => request('PUT', `/api/profiles/${encodeURIComponent(id)}`, body),
+  setDefaultProfile: (id) => request('PUT', '/api/default-profile', { id }),
   deleteProfile: (id) => request('DELETE', `/api/profiles/${encodeURIComponent(id)}`),
   logout: () => request('POST', '/api/auth/logout'),
   lockScreen: () => request('POST', '/api/system/lock'),
@@ -54,6 +55,8 @@ export const api = {
   setNightMode: (active) => request('POST', '/api/system/night-mode', { active }),
   displays: () => request('GET', '/api/displays'),
   setDisplays: (enabled) => request('POST', '/api/displays', { enabled }),
+  screens: (refresh = false) => request('GET', refresh ? '/api/screens?refresh=1' : '/api/screens'),
+  setScreenBrightness: (key, pct) => request('POST', '/api/screens/brightness', { key, pct }),
   setBrightness: (pct) => request('POST', '/api/brightness', { pct }),
 }
 

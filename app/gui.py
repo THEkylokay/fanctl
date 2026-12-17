@@ -49,6 +49,7 @@ import core      # noqa: E402
 import curves    # noqa: E402
 import sensors   # noqa: E402
 import settings  # noqa: E402
+import screens_window  # noqa: E402
 
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "helper.py")
 
@@ -271,6 +272,9 @@ class FanctlApp:
                                     command=self._unlock, bg=ACCENT, fg="white",
                                     relief="flat", activebackground=ACCENT,
                                     padx=12, bd=0, cursor="hand2")
+        tk.Button(self.banner, text="Screens", command=self._open_screens, bg=CARD,
+                  fg=FG, relief="flat", activebackground=ACCENT, padx=12, bd=0,
+                  cursor="hand2").pack(side="right", padx=8, pady=6)
 
         self.content = tk.Frame(r, bg=BG)
         self.content.pack(fill="both", expand=True, padx=16, pady=4)
@@ -288,6 +292,14 @@ class FanctlApp:
 
         self.footer = tk.Label(r, text="", bg=BG, fg=MUTED, font=("Sans", 8))
         self.footer.pack(pady=(2, 10))
+
+    def _open_screens(self):
+        # Per-screen brightness (laptop backlight / DDC / software veil): see display.py.
+        win = getattr(self, "_screens_win", None)
+        if win is not None and win.win.winfo_exists():
+            win.win.lift()
+            return
+        self._screens_win = screens_window.ScreensWindow(self.root)
 
     def _apply_minsize(self):
         """Compute the window's real minimum size from each card's own fixed

@@ -32,7 +32,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # container's root to the session's own uid for that one call — confirmed
 # directly that the session bus just never replies to a root peer otherwise.
 RUN apt-get update -qq \
- && apt-get install -y --no-install-recommends dbus-bin dconf-cli util-linux \
+ && apt-get install -y --no-install-recommends dbus-bin dconf-cli util-linux ddcutil libglib2.0-bin \
  && rm -rf /var/lib/apt/lists/*
 
 COPY web/backend/requirements.txt /tmp/requirements.txt
@@ -40,7 +40,7 @@ RUN pip install -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY web/backend/fanctl_web /app/fanctl_web
 # La logique partagée avec l'app de bureau (jamais dupliquée, voir fanctl_core.py) :
-COPY app/core.py app/curves.py app/settings.py app/sensors.py /app/fanctl_core/
+COPY app/core.py app/curves.py app/settings.py app/sensors.py app/display.py /app/fanctl_core/
 COPY --from=frontend /build/dist /app/static
 
 # Tourne en root : c'est ce qui permet d'écrire dans /sys sans ré-implémenter la

@@ -142,15 +142,26 @@
             <button class="btn" title="Relire l'état réel des écrans" @click="refreshDisplays">🔄</button>
           </div>
 
-          <div v-if="state.brightness !== null">
-            <div class="sensor-row"><span>Luminosité de l'écran du laptop</span></div>
-            <div class="slider-row">
-              <input type="range" :min="state.min_brightness" max="100" v-model.number="brightDraft"
-                     @pointerdown="draggingBright = true" @change="commitBrightness" />
-              <span class="slider-readout">{{ brightDraft }}%</span>
+          <div class="sensor-row"><span><strong>Luminosité par écran</strong> (appliquée en direct)</span></div>
+          <p class="help-text" v-if="!screenList.length">Recherche des écrans…</p>
+          <div v-for="s in screenList" :key="s.key" class="screen-bright">
+            <div class="sensor-row">
+              <span>{{ s.name }} <span class="screen-conn">{{ s.connector }}</span></span>
+              <span class="screen-kind" :class="{ veil: s.backend === 'dim' }">{{ backendLabel(s) }}</span>
             </div>
-            <p class="help-text">Jamais à 0 : à 0 le rétroéclairage s'éteint complètement.</p>
+            <div class="slider-row">
+              <input type="range" :min="s.min" max="100" :value="s.level ?? 100"
+                     :disabled="s.backend === 'none'" @input="onScreenInput(s, $event)" />
+              <span class="slider-readout">{{ s.level ?? '—' }}%</span>
+            </div>
+            <p class="help-text" v-if="s.backend === 'none'">{{ s.note }}</p>
           </div>
+          <p class="help-text" v-if="screenList.some((s) => s.backend === 'dim')">
+            « Voile » : cet écran n'a pas de réglage matériel accessible (dock DisplayLink, pas de DDC/CI).
+            L'image est assombrie par le bureau, le rétroéclairage reste à fond. Minimum 10 %.</p>
+          <p class="help-text">
+            <button class="btn" title="Relire la luminosité réelle des écrans" @click="refreshScreens(true)">🔄 Relire</button>
+            Les réglages sont mémorisés par écran (même débranché puis rebranché, même sur un autre port).</p>
 
           <button class="btn" :class="{ active: state.night_mode_active }"
                   :disabled="!state.night_mode_active && !state.has_night_profile" @click="toggleNightMode">
@@ -171,7 +182,7 @@
       <div class="tabs">
         <button v-for="p in state.profiles" :key="p.id" class="tab"
                 :class="{ active: p.id === state.selected_id }" @click="selectProfile(p.id)">
-          {{ p.name }}
+          {{ p.name }}<span v-if="p.id === state.default_profile_id" title="Appliqué au démarrage du PC"> ★</span>
         </button>
         <button class="tab add" v-if="state.profiles.length < maxProfiles" @click="createProfile">+ Nouveau</button>
       </div>
@@ -190,6 +201,9 @@
           </ul>
           <p class="help-text" v-else style="margin-top:0;">Aucun — <strong>Enregistrer</strong> y attache tout.</p>
           <button class="btn" @click="saveProfile">💾 Enregistrer</button>
+          <button class="btn" @click="toggleDefaultProfile">
+            {{ selectedProfile.id === state.default_profile_id ? '★ Défaut au démarrage' : '☆ Définir par défaut' }}
+          </button>
           <button class="btn" @click="renameProfile">✏️ Renommer</button>
           <button class="btn danger-outline" @click="deleteProfile">🗑️ Supprimer</button>
           <span class="status-line" v-if="dirty" style="color:var(--warn)">modifié, non enregistré</span>
@@ -239,12 +253,13 @@ const displays = ref([])
 const pendingScreens = ref(new Set())
 const screensDirty = ref(false)
 const applyingScreens = ref(false)
-const brightDraft = ref(1)
+const screenList = ref([])
+const busyScreens = new Set()
+const screenQueue = {}
 let stopWatch = null
 let displayTimer = null
 let draggingTurbo = false
 let draggingGpu = false
-let draggingBright = false
 
 // CPU boost on? (turbo_value 0 = boost off.) Picks the strict or the lower fan floor.
 const boostOn = computed(() => !state.value || state.value.turbo_value !== 0)
@@ -307,18 +322,21 @@ function applySnapshot(snapshot) {
   state.value = snapshot
   if (!draggingTurbo) turboDraft.value = snapshot.turbo_value ?? 0
   if (!draggingGpu) gpuDraft.value = snapshot.gpu_clock_cap ?? snapshot.gpu_clock_max
-  if (!draggingBright && snapshot.brightness != null) brightDraft.value = snapshot.brightness
   if (hadProfile !== snapshot.selected_id) syncEditingPoints()
 }
 
 onMounted(() => {
   stopWatch = watchState(applySnapshot)
   refreshDisplays()
+  refreshScreens()
   // Hot-plugging or another tool can change the screens behind our back; the
   // check shells out to the desktop session, so it's slow-polled and skipped
   // while the tab is hidden.
   displayTimer = setInterval(() => {
-    if (document.visibilityState === 'visible' && !applyingScreens.value) refreshDisplays()
+    if (document.visibilityState === 'visible' && !applyingScreens.value) {
+      refreshDisplays()
+      if (!busyScreens.size) refreshScreens()
+    }
   }, 20000)
 })
 onBeforeUnmount(() => {
@@ -379,6 +397,8 @@ async function sendScreens(list) {
     applySnapshot(r.state)
     screensDirty.value = false
     resetPending()
+    // the backend puts each screen's remembered brightness back once the layout settled
+    setTimeout(() => refreshScreens(), 2500)
   } catch (e) {
     errorMsg.value = e.message || String(e)
     await refreshDisplays()
@@ -387,9 +407,49 @@ async function sendScreens(list) {
   }
 }
 
-function commitBrightness() {
-  draggingBright = false
-  applyState(() => api.setBrightness(brightDraft.value))
+function backendLabel(s) {
+  return s.backend === 'backlight' ? 'rétroéclairage'
+    : s.backend === 'ddc' ? 'rétroéclairage (DDC/CI)'
+    : s.backend === 'dim' ? 'voile' : 'non réglable'
+}
+
+async function refreshScreens(refresh = false) {
+  try {
+    const v = await api.screens(refresh)
+    // A slider being dragged keeps what the user is showing, not the (older) server value.
+    const mine = new Map(screenList.value.map((s) => [s.key, s.level]))
+    screenList.value = v.screens.map((s) => (busyScreens.has(s.key) ? { ...s, level: mine.get(s.key) } : s))
+  } catch {
+    /* the list stays as it was; a failed poll isn't worth a banner */
+  }
+}
+
+// Live brightness: every move is sent right away, but only one request per screen is in flight —
+// while it runs, newer positions replace each other, so a slow DDC screen just follows the
+// slider at its own pace instead of queueing hundreds of writes.
+function onScreenInput(s, event) {
+  s.level = Number(event.target.value)
+  sendScreenLevel(s.key, s.level)
+}
+
+async function sendScreenLevel(key, pct) {
+  const q = (screenQueue[key] ||= { inflight: false, pending: null })
+  q.pending = pct
+  if (q.inflight) return
+  q.inflight = true
+  busyScreens.add(key)
+  try {
+    while (q.pending !== null) {
+      const v = q.pending
+      q.pending = null
+      await api.setScreenBrightness(key, v)
+    }
+  } catch (e) {
+    errorMsg.value = e.message || String(e)
+  } finally {
+    q.inflight = false
+    busyScreens.delete(key)
+  }
 }
 
 function detach(key) {
@@ -423,8 +483,14 @@ function commitTurbo() {
   applyState(() => api.setTurbo(turboDraft.value))
 }
 
-async function selectProfile(id) { await applyState(() => api.selectProfile(id)); refreshDisplays() }
+async function selectProfile(id) { await applyState(() => api.selectProfile(id)); refreshDisplays(); setTimeout(() => refreshScreens(), 2500) }
 function createProfile() { applyState(() => api.createProfile()) }
+
+function toggleDefaultProfile() {
+  if (!selectedProfile.value) return
+  const isDefault = selectedProfile.value.id === state.value.default_profile_id
+  applyState(() => api.setDefaultProfile(isDefault ? null : selectedProfile.value.id))
+}
 
 function markDirty() { dirty.value = true; justSaved.value = false }
 

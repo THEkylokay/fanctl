@@ -31,7 +31,8 @@ VALID_FAN_MODES = (0, 1, 2)
 
 def _defaults():
     return {"fan_mode": None, "turbo_pct": None, "power_mode": None, "night_mode": None,
-            "displays_known": None, "gpu_clock_cap": None}
+            "displays_known": None, "gpu_clock_cap": None,
+            "default_profile_id": None, "last_boot_id": None, "screen_levels": {}}
 
 
 def _read_json(path):
@@ -109,11 +110,23 @@ def load():
         out["gpu_clock_cap"] = gpu_cap  # MHz; None = no cap (GPU runs free)
     out["night_mode"] = _parse_night_mode(data)
     out["displays_known"] = _parse_displays_known(data)
+    # Profile to apply once per PC boot (fanctl-web) and the kernel boot id it
+    # last did so for, so a mere container restart never re-applies it.
+    for key in ("default_profile_id", "last_boot_id"):
+        v = data.get(key)
+        if isinstance(v, str) and v:
+            out[key] = v
+    # Per-screen brightness remembered by EDID identity (display.py): {"vendor|product|serial": 0..1}
+    levels = data.get("screen_levels")
+    out["screen_levels"] = ({k: float(v) for k, v in levels.items()
+                             if isinstance(k, str) and isinstance(v, (int, float))
+                             and not isinstance(v, bool) and 0.0 <= v <= 1.0}
+                            if isinstance(levels, dict) else {})
     return out
 
 
 def save(fan_mode=None, turbo_pct=None, power_mode=None, night_mode=..., displays_known=...,
-         gpu_clock_cap=...):
+         gpu_clock_cap=..., default_profile_id=..., last_boot_id=..., screen_levels=...):
     """Merge-update and persist the saved settings.
 
     Pass only whichever field actually changed — the other stays whatever
@@ -136,6 +149,12 @@ def save(fan_mode=None, turbo_pct=None, power_mode=None, night_mode=..., display
         current["displays_known"] = displays_known
     if gpu_clock_cap is not ...:
         current["gpu_clock_cap"] = gpu_clock_cap  # None clears it (no cap)
+    if default_profile_id is not ...:
+        current["default_profile_id"] = default_profile_id  # None clears it
+    if last_boot_id is not ...:
+        current["last_boot_id"] = last_boot_id
+    if screen_levels is not ...:
+        current["screen_levels"] = screen_levels
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
         if os.path.exists(SETTINGS_PATH):

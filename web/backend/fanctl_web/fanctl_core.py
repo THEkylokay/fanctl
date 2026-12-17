@@ -25,6 +25,7 @@ else:
     raise RuntimeError("fanctl_web: could not locate core.py (set FANCTL_CORE_DIR)")
 
 import core      # noqa: E402,F401
+import display   # noqa: E402,F401
 import curves    # noqa: E402,F401
 import sensors   # noqa: E402,F401
 import settings  # noqa: E402,F401

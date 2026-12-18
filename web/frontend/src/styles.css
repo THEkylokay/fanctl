@@ -149,6 +149,14 @@ button { font: inherit; }
 }
 .tab.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .tab.add { font-weight: 700; }
+.tabs-wrap { position: relative; }
+.tabs-measure { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; flex-wrap: nowrap; width: max-content; height: 0; overflow: hidden; margin: 0; }
+.tabs-dd { align-items: center; flex-wrap: nowrap; }
+.profile-select {
+  min-width: 180px; max-width: 320px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  border-radius: 8px; padding: 4px 8px; font-size: 12.5px; font-weight: 600;
+}
+.tabs-dd .count { font-size: 12px; color: var(--muted); }
 .tab.add.full { opacity: .6; font-weight: 500; cursor: default; border-style: dashed; }
 
 /* Profile: curve + actions on the left, points table on the right. */

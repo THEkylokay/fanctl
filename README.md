@@ -112,7 +112,7 @@ Two tabs: **Système** (sensors, fans, sliders, power, profiles) and **Écrans**
 
 ## Fan Curve profiles
 
-Up to 8 profiles, saved to `~/.config/fanctl/profiles.json`. There is no
+Up to 20 profiles (shown as a dropdown when the tabs no longer fit), saved to `~/.config/fanctl/profiles.json`. There is no
 default profile — create the first one yourself with the **+** button in the
 **Profiles** panel; select a profile and use the **Rename** button to rename
 it. Editing a

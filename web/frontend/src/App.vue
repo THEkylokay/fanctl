@@ -108,13 +108,31 @@
 
       <section class="card prof-card">
         <h2>Profils</h2>
-        <div class="tabs">
-          <button v-for="p in state.profiles" :key="p.id" class="tab"
-                  :class="{ active: p.id === state.selected_id }" @click="selectProfile(p.id)">
-            {{ p.name }}<span v-if="p.id === state.default_profile_id" title="Appliqué au démarrage du PC"> ★</span>
-          </button>
-          <button v-if="state.profiles.length < maxProfiles" class="tab add" @click="createProfile">+ Nouveau</button>
-          <span v-else class="tab add full" title="Supprime un profil pour pouvoir en créer un nouveau">Maximum atteint ({{ maxProfiles }}/{{ maxProfiles }})</span>
+        <div class="tabs-wrap" ref="tabsWrap">
+          <!-- hidden clone used only to measure whether all the tabs fit on one row -->
+          <div class="tabs tabs-measure" ref="tabsMeasure" aria-hidden="true">
+            <span v-for="p in state.profiles" :key="p.id" class="tab">{{ p.name }}<span v-if="p.id === state.default_profile_id"> ★</span></span>
+            <span class="tab add">{{ addLabel }}</span>
+          </div>
+          <div class="tabs" v-if="!profilesAsDropdown">
+            <button v-for="p in state.profiles" :key="p.id" class="tab"
+                    :class="{ active: p.id === state.selected_id }" @click="selectProfile(p.id)">
+              {{ p.name }}<span v-if="p.id === state.default_profile_id" title="Appliqué au démarrage du PC"> ★</span>
+            </button>
+            <button v-if="canAddProfile" class="tab add" @click="createProfile">+ Nouveau</button>
+            <span v-else class="tab add full" :title="fullHint">{{ addLabel }}</span>
+          </div>
+          <div class="tabs tabs-dd" v-else>
+            <select class="profile-select" :value="state.selected_id" @change="selectProfile($event.target.value)"
+                    title="Changer de profil">
+              <option v-for="p in state.profiles" :key="p.id" :value="p.id">
+                {{ p.name }}{{ p.id === state.default_profile_id ? ' ★' : '' }}
+              </option>
+            </select>
+            <span class="count">{{ state.profiles.length }} / {{ maxProfiles }}</span>
+            <button v-if="canAddProfile" class="tab add" @click="createProfile">+ Nouveau</button>
+            <span v-else class="tab add full" :title="fullHint">{{ addLabel }}</span>
+          </div>
         </div>
 
         <div class="profile-grid" v-if="selectedProfile">
@@ -126,6 +144,8 @@
                 {{ selectedProfile.id === state.default_profile_id ? '★ Défaut' : '☆ Par défaut' }}
               </button>
               <button class="btn" @click="renameProfile">✏️ Renommer</button>
+              <button class="btn" :disabled="!canAddProfile" @click="duplicateProfile"
+                      :title="canAddProfile ? 'Copier ce profil (courbe + réglages) pour repartir de lui' : fullHint">⧉ Dupliquer</button>
               <button class="btn danger-outline" @click="deleteProfile">🗑️ Supprimer</button>
               <span class="status-line" v-if="dirty" style="color:var(--warn)">modifié, non enregistré</span>
               <span class="status-line ok" v-else-if="justSaved">enregistré ✓</span>
@@ -189,7 +209,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, watchState } from './api.js'
 import CurveEditor from './components/CurveEditor.vue'
 import PointsTable from './components/PointsTable.vue'
@@ -217,6 +237,31 @@ const editingPoints = ref([])
 const dirty = ref(false)
 const justSaved = ref(false)
 const maxProfiles = MAX_PROFILES
+const canAddProfile = computed(() => state.value.profiles.length < maxProfiles)
+const addLabel = computed(() => canAddProfile.value ? '+ Nouveau' : `Maximum atteint (${maxProfiles}/${maxProfiles})`)
+const fullHint = 'Supprime un profil pour pouvoir en créer un nouveau'
+// Profile tabs while they fit on one row (and there are at most TABS_MAX of them), a dropdown otherwise.
+const TABS_MAX = 8
+const tabsWrap = ref(null)
+const tabsMeasure = ref(null)
+const profilesAsDropdown = ref(false)
+function measureTabs() {
+  const wrap = tabsWrap.value, m = tabsMeasure.value
+  if (!wrap || !m) return
+  profilesAsDropdown.value = state.value.profiles.length > TABS_MAX || m.getBoundingClientRect().width > wrap.clientWidth + 0.5
+}
+let tabsObserver = null
+watch(tabsWrap, (el) => {
+  tabsObserver?.disconnect()
+  if (!el) return
+  tabsObserver = new ResizeObserver(measureTabs)
+  tabsObserver.observe(el)
+  measureTabs()
+  document.fonts?.ready.then(measureTabs)
+})
+watch(() => state.value?.profiles?.map(p => p.name + p.id + (p.id === state.value.default_profile_id)).join('|'),
+      () => nextTick(measureTabs))
+onBeforeUnmount(() => tabsObserver?.disconnect())
 const showUnlock = ref(false)
 const unlockPassword = ref('')
 const unlockError = ref('')
@@ -472,6 +517,13 @@ function commitTurbo() {
 
 async function selectProfile(id) { await applyState(() => api.selectProfile(id)); refreshDisplays(); setTimeout(() => refreshScreens(), 2500) }
 function createProfile() { applyState(() => api.createProfile()) }
+
+async function duplicateProfile() {
+  if (!selectedProfile.value || !canAddProfile.value) return
+  // The copy takes the curve as shown (unsaved edits included): the original goes back to its saved state.
+  await applyState(() => api.duplicateProfile(selectedProfile.value.id, editingPoints.value))
+  dirty.value = false
+}
 
 function toggleDefaultProfile() {
   if (!selectedProfile.value) return

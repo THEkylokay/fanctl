@@ -43,6 +43,7 @@ export const api = {
   setGpuClock: (mhz) => request('POST', '/api/gpu-clock', { mhz }),
   setPowerMode: (mode) => request('POST', '/api/power-mode', { mode }),
   createProfile: () => request('POST', '/api/profiles'),
+  duplicateProfile: (id, points) => request('POST', `/api/profiles/${encodeURIComponent(id)}/duplicate`, points ? { points } : {}),
   selectProfile: (id) => request('POST', `/api/profiles/${encodeURIComponent(id)}/select`),
   updateProfile: (id, body) => request('PUT', `/api/profiles/${encodeURIComponent(id)}`, body),
   setDefaultProfile: (id) => request('PUT', '/api/default-profile', { id }),

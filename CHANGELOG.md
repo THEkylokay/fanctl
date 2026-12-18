@@ -4,6 +4,13 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Up to 20 profiles, shown as a dropdown when they stop fitting.** `MAX_PROFILES` 8 → 20. The web
+  UI keeps the tab row while all tabs fit on one row and there are at most 8 profiles, and switches
+  to a dropdown (with a `n / 20` counter) otherwise; the desktop app does the same beyond 8. When the
+  limit is reached, the "+ Nouveau" button is replaced by "Maximum atteint" instead of vanishing.
+- **Duplicate a profile** (web "⧉ Dupliquer", desktop "Duplicate"): copies the curve (as shown, unsaved
+  edits included) and every attached setting under "<name> (copie)", appended at the end and selected.
+  `POST /api/profiles/{id}/duplicate`.
 - **Windows back on the right screen: new GNOME extension `fanctl-windows`.** "Deja Window"
   remembers a window's screen as Mutter's monitor NUMBER, which changes at every boot (DisplayLink
   screens enumerate late), and keeps re-learning wrong positions. The new extension identifies a

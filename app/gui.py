@@ -35,6 +35,7 @@ hits 90 C while a fan reads 0 RPM (the known Auto-mode bug), the app forces
 Manual mode with 100% right then, regardless of what the user had set.
 """
 
+import copy
 import os
 import queue
 import subprocess
@@ -482,7 +483,7 @@ class FanctlApp:
     # -- profiles card ----------------------------------------------------
     def _build_profiles_card(self, parent):
         # Fixed minimum size, chosen by hand via the debug overlay: a
-        # wrapping grid of up to 8 profile tabs + "+", then Save/Delete and
+        # wrapping grid of up to 8 profile tabs (dropdown beyond) + "+", then Save/Delete and
         # status text below. Matches controls_card's width so the two
         # columns line up top and bottom.
         card = tk.Frame(parent, bg=CARD, width=270, height=210)
@@ -506,6 +507,11 @@ class FanctlApp:
                                     bg=TROUGH, fg=FG, activebackground=TROUGH, padx=6,
                                     font=("Sans", 8))
         self.rename_btn.pack(side="left", padx=(4, 0))
+        self.dup_btn = tk.Button(action_row, text="Duplicate", relief="flat", bd=0,
+                                 cursor="hand2", command=self._duplicate_profile,
+                                 bg=TROUGH, fg=FG, activebackground=TROUGH, padx=6,
+                                 font=("Sans", 8))
+        self.dup_btn.pack(side="left", padx=(4, 0))
         self.delete_btn = tk.Button(action_row, text="Delete", relief="flat", bd=0,
                                     cursor="hand2", command=self._delete_profile,
                                     bg=TROUGH, fg=DANGER, activebackground=TROUGH,
@@ -668,6 +674,7 @@ class FanctlApp:
 
     # -- profile management ---------------------------------------------
     TABS_COLS = 3  # up to 8 profiles + "+" wrap into this many columns
+    TABS_MAX_GRID = 8  # beyond this many profiles the tabs become a dropdown (the card has a fixed height)
     PROFILE_NAME_MAX = 16  # keeps a renamed tab from blowing out the grid
 
     def _rebuild_profile_tabs(self):
@@ -676,6 +683,9 @@ class FanctlApp:
         cols = self.TABS_COLS
         for c in range(cols):
             self.tabs_frame.grid_columnconfigure(c, weight=1)
+        if len(self.profiles) > self.TABS_MAX_GRID:
+            self._build_profile_dropdown()
+            return
         i = 0
         for i, prof in enumerate(self.profiles):
             active = prof["id"] == self.selected_id
@@ -697,8 +707,28 @@ class FanctlApp:
                      padx=(0, 4) if col == 0 else 0, pady=(0, 4))
         else:
             row, col = divmod(len(self.profiles), cols)
-            tk.Label(self.tabs_frame, text="max %d" % curves.MAX_PROFILES, bg=BG, fg=MUTED
+            tk.Label(self.tabs_frame, text="max %d" % curves.MAX_PROFILES, bg=CARD, fg=MUTED
                      ).grid(row=row, column=col, sticky="ew", pady=(0, 4))
+
+    def _build_profile_dropdown(self):
+        """Many profiles: one dropdown (current profile) + '+' instead of the tab grid."""
+        sel = next((p for p in self.profiles if p["id"] == self.selected_id), self.profiles[0])
+        mb = tk.Menubutton(self.tabs_frame, text="%s  ▾" % sel["name"], relief="flat", bd=0,
+                           cursor="hand2", font=("Sans", 8), bg=ACCENT, fg="white",
+                           activebackground=ACCENT, activeforeground="white", padx=4, pady=3)
+        menu = tk.Menu(mb, tearoff=0, bg=TROUGH, fg=FG, activebackground=ACCENT)
+        for prof in self.profiles:
+            menu.add_command(label=prof["name"],
+                             command=lambda pid=prof["id"]: self._select_profile(pid))
+        mb.configure(menu=menu)
+        mb.grid(row=0, column=0, columnspan=2, sticky="ew", padx=(0, 4), pady=(0, 4))
+        if len(self.profiles) < curves.MAX_PROFILES:
+            tk.Button(self.tabs_frame, text="+", relief="flat", bd=0, cursor="hand2",
+                      command=self._create_profile, bg=TROUGH, fg=OK,
+                      activebackground=TROUGH).grid(row=0, column=2, sticky="ew", pady=(0, 4))
+        else:
+            tk.Label(self.tabs_frame, text="max %d" % curves.MAX_PROFILES, bg=CARD,
+                     fg=MUTED).grid(row=0, column=2, sticky="ew", pady=(0, 4))
 
     def _persist_profiles(self):
         curves.save({"profiles": self.profiles, "selected_id": self.selected_id})
@@ -787,6 +817,20 @@ class FanctlApp:
                               "turbo_pct": None, "power_mode": None})
         self._persist_profiles()
         self._select_profile(pid)
+
+    def _duplicate_profile(self):
+        """Copy the selected profile (curve as shown + attached settings), append it, select it."""
+        src = self._profile(self.selected_id)
+        if src is None or len(self.profiles) >= curves.MAX_PROFILES:
+            return
+        new = copy.deepcopy(src)
+        new["id"] = curves.new_profile_id(self.profiles)
+        new["name"] = curves.duplicate_name(src["name"], [p["name"] for p in self.profiles],
+                                            self.PROFILE_NAME_MAX)
+        new["points"] = [list(pt) for pt in self.editing_points]
+        self.profiles.append(new)
+        self._persist_profiles()
+        self._select_profile(new["id"])
 
     def _delete_profile(self):
         if self.selected_id is None:

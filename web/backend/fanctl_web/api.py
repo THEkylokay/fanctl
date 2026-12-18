@@ -326,6 +326,12 @@ async def create_profile():
     return {"profile": prof, "state": control.snapshot()}
 
 
+@app.post("/api/profiles/{profile_id}/duplicate")
+async def duplicate_profile(profile_id: str, body: dict = Body(default={})):
+    prof = await control.duplicate_profile(profile_id, body.get("points"))
+    return {"profile": prof, "state": control.snapshot()}
+
+
 @app.post("/api/profiles/{profile_id}/select")
 async def select_profile(profile_id: str):
     await control.select_profile(profile_id)

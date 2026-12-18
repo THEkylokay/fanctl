@@ -62,7 +62,7 @@ import core
 
 MIN_TEMP = 40
 MAX_TEMP = 90
-MAX_PROFILES = 8
+MAX_PROFILES = 20
 MAX_POINTS = 30
 
 # The minimum possible curve — below this, the curve editor and evaluate()
@@ -369,6 +369,19 @@ def save(store):
     with open(tmp, "w") as f:
         json.dump(to_write, f, indent=2)
     os.replace(tmp, PROFILES_PATH)
+
+
+def duplicate_name(name, existing, max_len=40):
+    """Name for a copy of a profile: "<name> (copie)", then "(copie 2)"... Never collides
+    (case-insensitively) with ``existing`` names; the original name is cut to fit ``max_len``."""
+    taken = {str(n).strip().lower() for n in existing}
+    n = 1
+    while True:
+        suffix = " (copie)" if n == 1 else " (copie %d)" % n
+        cand = name.strip()[:max(1, max_len - len(suffix))].rstrip() + suffix
+        if cand.lower() not in taken:
+            return cand
+        n += 1
 
 
 def new_profile_id(existing):

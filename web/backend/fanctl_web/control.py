@@ -15,6 +15,7 @@ one FanController exists per process; api.py creates it once at startup.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import re
 import time
@@ -367,6 +368,29 @@ class FanController:
                 "brightness": None, "displays": None, "night_mode": None}
         self.profiles.append(prof)
         self.selected_id = pid
+        self._persist_profiles()
+        return prof
+
+    async def duplicate_profile(self, profile_id: str, points=None) -> dict:
+        """Copy a profile (curve + every attached setting) under a new id and name, appended at the
+        end of the list and selected. ``points`` = the curve currently shown in the editor (may hold
+        unsaved edits); omitted = the saved curve. Nothing is applied: the copy is what is already live."""
+        if len(self.profiles) >= curves.MAX_PROFILES:
+            raise ControlError("maximum of %d profiles" % curves.MAX_PROFILES)
+        src = self._profile(profile_id)
+        if src is None:
+            raise ControlError("no such profile")
+        prof = copy.deepcopy(src)
+        prof["id"] = curves.new_profile_id(self.profiles)
+        prof["name"] = curves.duplicate_name(src["name"], [p["name"] for p in self.profiles])
+        self.profiles.append(prof)
+        if points is not None:
+            try:
+                await self.update_profile(prof["id"], {"points": points})
+            except ControlError:
+                self.profiles.remove(prof)
+                raise
+        self.selected_id = prof["id"]
         self._persist_profiles()
         return prof
 

@@ -8,7 +8,7 @@
 
 export const MIN_TEMP = 40
 export const MAX_TEMP = 90
-export const MAX_PROFILES = 8
+export const MAX_PROFILES = 20
 export const MAX_POINTS = 30
 
 // Smooth floors (monotone cubic through these anchors): strict with CPU boost

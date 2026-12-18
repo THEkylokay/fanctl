@@ -26,7 +26,7 @@
       <span>Max</span><span>Bureau</span><span>Suivi</span><span>Actif</span><span></span>
     </div>
 
-    <div v-for="r in rows" :key="r.id" class="wgrid wrow" :class="{ off: !r.enabled, missing: !screenKnown(r) }">
+    <div v-for="r in rows" :key="r.id" class="wgrid wrow" :class="{ off: !r.enabled, missing: !screenKnown(r), live: isOpen(r.id) }">
       <span class="app" :data-label="'Application'" :title="openTitles(r.id)">
         <span class="dot" :class="{ live: isOpen(r.id) }" :title="isOpen(r.id) ? 'ouverte' : 'fermée'"></span>{{ r.id }}
       </span>
@@ -74,7 +74,9 @@ const toAdd = ref('')
 let timer = null
 let editing = 0   // while a request is in flight, a poll must not overwrite the row being edited
 
-const rows = computed(() => Object.values(rules.value).sort((a, b) => a.id.localeCompare(b.id)))
+// Open windows first (the ones you care about), then the closed ones; alphabetical inside each group.
+const rows = computed(() => Object.values(rules.value).sort((a, b) =>
+  (isOpen(b.id) - isOpen(a.id)) || a.id.localeCompare(b.id)))
 const known = computed(() => new Set(layout.value.map((s) => s.key)))
 const addable = computed(() => Object.keys(open.value).filter((id) => id && !rules.value[id]).sort())
 
@@ -193,12 +195,13 @@ select { width: 100%; }
 
 .wgrid {
   display: grid; align-items: center; gap: 6px 8px; padding: 4px 2px;
-  grid-template-columns: minmax(120px, 1.2fr) minmax(190px, 2fr) repeat(4, minmax(54px, 0.5fr)) 38px minmax(54px, 0.5fr) 40px 40px 92px;
+  grid-template-columns: minmax(130px, 1.1fr) minmax(210px, 1.8fr) repeat(4, 62px) 40px 62px 44px 44px 96px;
 }
 .whead { color: var(--muted); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
   border-bottom: 1px solid var(--border); }
 .wrow { border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); font-size: 13px; }
 .wrow.off { opacity: .55; }
+.wrow.live { background: color-mix(in srgb, var(--ok) 6%, transparent); }
 .wrow.missing select { border-color: var(--warn); }
 .wrow > span { min-width: 0; text-align: center; }
 .wrow > .app { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

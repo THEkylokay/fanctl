@@ -43,7 +43,7 @@ body {
   font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
   min-height: 100dvh;
 }
-#app { max-width: 2200px; margin: 0 auto; padding: 8px 14px 10px; }
+#app { max-width: 1530px; margin: 0 auto; padding: 8px 14px 10px; }
 
 h1, h2, h3 { margin: 0; }
 button { font: inherit; }
@@ -78,13 +78,15 @@ button { font: inherit; }
 }
 
 /* Tab 1: info column on the left, profile editor on the right, both fit one 16:9 screen. */
-.sys-layout { display: grid; grid-template-columns: minmax(330px, 440px) minmax(0, 1fr); gap: 10px; align-items: start; }
+.sys-layout { display: grid; grid-template-columns: minmax(330px, 420px) minmax(0, 1fr); gap: 12px; align-items: start;
+  max-width: 1500px; margin: 0 auto; }
 .info-col { display: flex; flex-direction: column; gap: 8px; }
 .prof-card { min-width: 0; }
 @media (max-width: 900px) { .sys-layout { grid-template-columns: 1fr; } }
 
 /* Tab 2: map + brightness side by side, the windows table across the full width below. */
-.scr-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); gap: 10px; align-items: start; }
+.scr-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); gap: 12px; align-items: start;
+  max-width: 1240px; margin: 0 auto; }
 .win-card { grid-column: 1 / -1; }
 @media (max-width: 900px) { .scr-layout { grid-template-columns: 1fr; } }
 
@@ -149,8 +151,8 @@ button { font: inherit; }
 .tab.add { font-weight: 700; }
 
 /* Profile: curve + actions on the left, points table on the right. */
-.profile-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 14px; align-items: start; }
-.curve-col { min-width: 0; }
+.profile-grid { display: grid; grid-template-columns: minmax(0, 860px) 260px; justify-content: start; gap: 14px; align-items: start; }
+.curve-col { min-width: 0; max-width: 860px; }
 .prof-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .prof-actions .status-line { margin: 0 0 0 4px; }
 @media (max-width: 760px) { .profile-grid { grid-template-columns: 1fr; } }
@@ -160,7 +162,7 @@ canvas.curve { border-radius: 8px; touch-action: none; cursor: crosshair; displa
 
 footer.pagefoot { text-align: center; color: var(--muted); font-size: 11px; margin-top: 8px; }
 
-.dmap { position: relative; width: 100%; max-height: 300px; background: var(--surface-2);
+.dmap { position: relative; width: 100%; max-width: 720px; margin: 0 auto; max-height: 280px; background: var(--surface-2);
   border: 1px solid var(--border); border-radius: 8px; }
 .dmon {
   position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center;

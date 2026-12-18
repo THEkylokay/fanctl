@@ -695,6 +695,10 @@ class FanctlApp:
                              bg=TROUGH, fg=OK, activebackground=TROUGH)
             plus.grid(row=row, column=col, sticky="ew",
                      padx=(0, 4) if col == 0 else 0, pady=(0, 4))
+        else:
+            row, col = divmod(len(self.profiles), cols)
+            tk.Label(self.tabs_frame, text="max %d" % curves.MAX_PROFILES, bg=BG, fg=MUTED
+                     ).grid(row=row, column=col, sticky="ew", pady=(0, 4))
 
     def _persist_profiles(self):
         curves.save({"profiles": self.profiles, "selected_id": self.selected_id})

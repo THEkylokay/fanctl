@@ -113,7 +113,8 @@
                   :class="{ active: p.id === state.selected_id }" @click="selectProfile(p.id)">
             {{ p.name }}<span v-if="p.id === state.default_profile_id" title="Appliqué au démarrage du PC"> ★</span>
           </button>
-          <button class="tab add" v-if="state.profiles.length < maxProfiles" @click="createProfile">+ Nouveau</button>
+          <button v-if="state.profiles.length < maxProfiles" class="tab add" @click="createProfile">+ Nouveau</button>
+          <span v-else class="tab add full" title="Supprime un profil pour pouvoir en créer un nouveau">Maximum atteint ({{ maxProfiles }}/{{ maxProfiles }})</span>
         </div>
 
         <div class="profile-grid" v-if="selectedProfile">

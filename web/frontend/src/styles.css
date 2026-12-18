@@ -149,6 +149,7 @@ button { font: inherit; }
 }
 .tab.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .tab.add { font-weight: 700; }
+.tab.add.full { opacity: .6; font-weight: 500; cursor: default; border-style: dashed; }
 
 /* Profile: curve + actions on the left, points table on the right. */
 .profile-grid { display: grid; grid-template-columns: minmax(0, 860px) 260px; justify-content: start; gap: 14px; align-items: start; }

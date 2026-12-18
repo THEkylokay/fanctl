@@ -40,7 +40,7 @@ RUN pip install -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY web/backend/fanctl_web /app/fanctl_web
 # La logique partagée avec l'app de bureau (jamais dupliquée, voir fanctl_core.py) :
-COPY app/core.py app/curves.py app/settings.py app/sensors.py app/display.py /app/fanctl_core/
+COPY app/core.py app/curves.py app/settings.py app/sensors.py app/display.py app/windows.py /app/fanctl_core/
 COPY --from=frontend /build/dist /app/static
 
 # Tourne en root : c'est ce qui permet d'écrire dans /sys sans ré-implémenter la

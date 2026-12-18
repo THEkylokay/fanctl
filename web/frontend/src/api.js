@@ -57,6 +57,12 @@ export const api = {
   displays: () => request('GET', '/api/displays'),
   setDisplays: (enabled) => request('POST', '/api/displays', { enabled }),
   screens: (refresh = false) => request('GET', refresh ? '/api/screens?refresh=1' : '/api/screens'),
+  windows: () => request('GET', '/api/windows'),
+  setWindowRule: (rule) => request('PUT', '/api/windows/rule', rule),
+  deleteWindowRule: (id) => request('POST', '/api/windows/delete', { id }),
+  captureWindow: (id) => request('POST', '/api/windows/capture', { id }),
+  applyWindows: (id) => request('POST', '/api/windows/apply', id ? { id } : {}),
+  setWindowOptions: (o) => request('PUT', '/api/windows/options', o),
   setScreenBrightness: (key, pct) => request('POST', '/api/screens/brightness', { key, pct }),
   setBrightness: (pct) => request('POST', '/api/brightness', { pct }),
 }

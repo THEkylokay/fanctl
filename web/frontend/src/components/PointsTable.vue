@@ -134,13 +134,13 @@ function add() {
 </script>
 
 <style scoped>
-.points-table { margin-top: 14px; }
-table { border-collapse: collapse; width: 100%; max-width: 460px; }
-th, td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.points-table { margin-top: 0; font-size: 12.5px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 2px 6px; text-align: left; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 th { color: var(--muted); font-weight: 600; font-size: 0.85em; }
 td.idx { color: var(--muted); width: 2.5em; }
 input[type=number] {
-  width: 4.5em; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px;
+  width: 4em; padding: 2px 5px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--surface); color: inherit; font: inherit;
 }
 input[disabled] { opacity: 0.6; }

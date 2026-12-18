@@ -32,10 +32,15 @@ install -m 0644 "$SCRIPT_DIR/app/gui.py"    /usr/lib/fanctl/gui.py
 install -m 0644 "$SCRIPT_DIR/app/cli.py"    /usr/lib/fanctl/cli.py
 install -m 0644 "$SCRIPT_DIR/app/display.py"        /usr/lib/fanctl/display.py
 install -m 0644 "$SCRIPT_DIR/app/screens_window.py" /usr/lib/fanctl/screens_window.py
+install -m 0644 "$SCRIPT_DIR/app/windows.py"        /usr/lib/fanctl/windows.py
 # GNOME Shell extension for the per-screen software veil (screens behind DisplayLink have no DDC/CI).
 # GNOME on Wayland only discovers new extensions at login: log out and in once, then fanctl enables it.
 install -d /usr/share/gnome-shell/extensions/fanctl-dim@kylokay.local
 install -m 0644 "$SCRIPT_DIR"/share/gnome-shell/extensions/fanctl-dim@kylokay.local/*.js* /usr/share/gnome-shell/extensions/fanctl-dim@kylokay.local/
+# GNOME Shell extension that puts windows back on the right screen (identified by EDID, not by Mutter's
+# per-boot monitor number). Replaces "Deja Window"; rules are edited from fanctl (Screens tab).
+install -d /usr/share/gnome-shell/extensions/fanctl-windows@kylokay.local
+install -m 0644 "$SCRIPT_DIR"/share/gnome-shell/extensions/fanctl-windows@kylokay.local/*.js* /usr/share/gnome-shell/extensions/fanctl-windows@kylokay.local/
 
 # /usr/bin, not /usr/local/bin: the .deb installs here too, and /usr/local/bin
 # comes first on PATH — an old copy left there once shadowed a newer install

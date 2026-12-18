@@ -25,6 +25,7 @@ import curves
 import display
 import sensors
 import settings
+import windows
 
 log = logging.getLogger("fanctl_web.control")
 
@@ -725,6 +726,16 @@ class FanController:
         except Exception as exc:
             raise ControlError("écrans injoignables : %s" % exc) from exc
         return {"screens": [self._screen_json(s) for s in sorted(screens, key=lambda s: (s.x, s.y))]}
+
+    # -- window placement (GNOME extension fanctl-windows) ----------------------
+
+    async def windows_call(self, fn, *args):
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except ValueError as exc:
+            raise ControlError(str(exc)) from exc
+        except Exception as exc:
+            raise ControlError("fenêtres : %s (extension fanctl-windows activée ? session à rouvrir ?)" % exc) from exc
 
     async def _apply_profile_screens(self, levels: dict, second_pass: bool = True) -> None:
         """Put a profile's per-screen brightness on the screens it knows (by EDID identity);

@@ -4,6 +4,25 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Windows back on the right screen: new GNOME extension `fanctl-windows`.** "Deja Window"
+  remembers a window's screen as Mutter's monitor NUMBER, which changes at every boot (DisplayLink
+  screens enumerate late), and keeps re-learning wrong positions. The new extension identifies a
+  screen by its EDID key (`vendor|product|serial`, same as the brightness code), stores x/y
+  relative to that screen, and never touches a window whose screen is unplugged. One rule per
+  application (WM_CLASS): screen, x, y, width, height, maximized, workspace, follow, enabled, kept
+  in `~/.config/fanctl/windows.json`. It imports Deja Window's saved states once (the screen is
+  the one containing the saved point, its stale monitor number is ignored). Logic is covered by
+  `tests/windows-logic.test.mjs` and was run in a nested headless GNOME Shell. D-Bus
+  `org.fanctl.Windows`; web API `GET /api/windows`, `PUT /api/windows/rule|options`,
+  `POST /api/windows/delete|capture|apply`. Needs one log out / log in to be discovered.
+- **Web UI redesign: two tabs, no wasted space.** "Système" (default): sensors, fans, sliders,
+  power and system on the left, the profile editor (curve, points table, attached settings) on
+  the right, all on one 16:9 screen. "Écrans": layout map, per-screen brightness, night mode and
+  the new window-placement table (screen dropdown per application, X/Y/size, maximized,
+  workspace, follow, capture / apply / delete). Responsive: wide, tall and phone (the table
+  turns into small cards). All the inline help paragraphs were removed; they are documented in
+  the README ("Web interface") instead.
+
 - **Web: brightness is sent when the slider is RELEASED.** The first version sent a request at
   every % while dragging (slow DDC / veil writes piling up, the slider fighting the refresh); now
   the value stays a local draft during the drag and one request goes out on release, one at a time

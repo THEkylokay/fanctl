@@ -41,8 +41,11 @@ install -m 0644 "$ROOT/app/gui.py"    "$STAGE/usr/lib/fanctl/gui.py"
 install -m 0644 "$ROOT/app/cli.py"    "$STAGE/usr/lib/fanctl/cli.py"
 install -m 0644 "$ROOT/app/display.py"        "$STAGE/usr/lib/fanctl/display.py"
 install -m 0644 "$ROOT/app/screens_window.py" "$STAGE/usr/lib/fanctl/screens_window.py"
+install -m 0644 "$ROOT/app/windows.py"        "$STAGE/usr/lib/fanctl/windows.py"
 install -d "$STAGE/usr/share/gnome-shell/extensions/fanctl-dim@kylokay.local"
 install -m 0644 "$ROOT"/share/gnome-shell/extensions/fanctl-dim@kylokay.local/*.js* "$STAGE/usr/share/gnome-shell/extensions/fanctl-dim@kylokay.local/"
+install -d "$STAGE/usr/share/gnome-shell/extensions/fanctl-windows@kylokay.local"
+install -m 0644 "$ROOT"/share/gnome-shell/extensions/fanctl-windows@kylokay.local/*.js* "$STAGE/usr/share/gnome-shell/extensions/fanctl-windows@kylokay.local/"
 
 # launcher, desktop entry, icon
 install -m 0755 "$ROOT/bin/fanctl"          "$STAGE/usr/bin/fanctl"

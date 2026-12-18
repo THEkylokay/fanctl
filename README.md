@@ -81,6 +81,35 @@ one case where the app overrides your own settings without asking.
 
 ---
 
+## Web interface
+
+Two tabs: **Système** (sensors, fans, sliders, power, profiles) and **Écrans** (screens, brightness, windows).
+
+- **Fan mode**: *Max* = fans at full speed; *Manuel* = follow the selected profile's curve; *Auto* =
+  firmware control (known bug: it can stay at 0 RPM for a while). *Débloquer* is for the known EC bug where the
+  fans freeze and ignore every command (the same detection also runs in the background).
+- **Turbo CPU**: 0 disables Turbo Boost; the driver never goes below the minimum performance %. **Fréq. CPU**
+  caps the max frequency of all cores (E-cores never exceed their own maximum anyway); full right = no cap; the
+  lowest of Turbo and CPU cap applies. **Fréq. GPU** caps the GPU clock (less heat, fewer FPS); the GPU power
+  limit itself is locked by this laptop's firmware.
+- **Energy mode**: *Performance* is never offered. Switching profile applies the mode saved with it.
+- **System**: *Veille bloquée* prevents any sleep until re-allowed; *Verrou auto off* means no Ubuntu password
+  after 15 min idle (re-enable it when you leave); *Déverrouiller* asks the **fanctl** password.
+- **Profiles**: *Enregistrer* attaches to the profile the curve AND the current state of everything else (turbo,
+  CPU/GPU caps, energy, sleep, auto-lock, brightness of each screen, enabled screens, night mode); selecting the
+  profile re-applies them. ✕ detaches one setting. The dotted line is the safety floor: with Turbo on it is strict,
+  with Turbo off it is lowered; 85-89°C ramp up progressively, only 90°C = 100 %.
+- **Screens**: click a screen to switch it on/off (at least one stays on), then *Appliquer*; an orange outline =
+  pending change. After a reboot everything returns to your usual layout. Brightness is applied when the slider
+  is released; settings are remembered per screen (even unplugged then plugged on another port). *Voile* = the
+  screen has no reachable hardware control (DisplayLink, no DDC/CI), so the picture is dimmed by the desktop (min 10 %).
+  *Mode nuit* turns off external screens, keeps the laptop one at minimum brightness and switches to a profile
+  named "night mode"; *Mode jour* restores the previous screens, brightness and profile.
+- **Windows**: one rule per application, with the target screen chosen by its EDID identity (not Mutter's monitor
+  number, which changes every boot). X/Y are relative to that screen. *Suivi* updates the rule when you move the
+  window; 📥 takes the window's current position; ▶ applies it now. A rule whose screen is unplugged is left alone.
+  Requires the `fanctl-windows` GNOME Shell extension (log out / in once after installing; it replaces Deja Window).
+
 ## Fan Curve profiles
 
 Up to 8 profiles, saved to `~/.config/fanctl/profiles.json`. There is no

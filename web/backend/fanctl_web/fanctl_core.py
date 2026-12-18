@@ -29,3 +29,4 @@ import display   # noqa: E402,F401
 import curves    # noqa: E402,F401
 import sensors   # noqa: E402,F401
 import settings  # noqa: E402,F401
+import windows   # noqa: E402,F401

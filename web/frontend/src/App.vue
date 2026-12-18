@@ -1,7 +1,11 @@
 <template>
   <div class="topbar">
     <div class="brand"><img src="/favicon.svg" alt="" />fanctl</div>
-    <div style="display:flex; align-items:center; gap:14px;">
+    <nav class="main-tabs" v-if="state">
+      <button class="mtab" :class="{ active: tab === 'system' }" @click="setTab('system')">🎛️ Système</button>
+      <button class="mtab" :class="{ active: tab === 'screens' }" @click="setTab('screens')">🖥️ Écrans</button>
+    </nav>
+    <div class="top-right">
       <span class="sub" v-if="state">{{ footerLine }}</span>
       <button class="logout-btn" @click="logout">Déconnexion</button>
     </div>
@@ -13,231 +17,173 @@
   <div v-if="!state" class="card">Connexion au serveur…</div>
 
   <template v-else>
-    <div class="grid">
-      <!-- Sensors -->
-      <section class="card">
-        <h2>Capteurs</h2>
-        <div class="sensor-row" v-for="t in state.temps" :key="t.key">
-          <span>{{ t.label }}</span>
-          <span class="val" :class="tempClass(t.c)">{{ t.c === null ? '—' : t.c + '°C' }}</span>
-        </div>
-        <div class="sensor-row" v-for="f in state.fans" :key="f.key">
-          <span>{{ f.label }}</span>
-          <span class="val">{{ f.rpm }} RPM</span>
-        </div>
-        <div class="sensor-row">
-          <span>Duty ventilo</span>
-          <span class="val">{{ state.pwm_pct === null ? '—' : state.pwm_pct + '%' }}</span>
-        </div>
-      </section>
+    <!-- ============ Tab 1: info + profiles ============ -->
+    <div v-show="tab === 'system'" class="sys-layout">
+      <div class="info-col">
+        <section class="card">
+          <h2>Capteurs</h2>
+          <div class="sensors">
+            <div class="sensor-row" v-for="t in state.temps" :key="t.key">
+              <span>{{ t.label }}</span>
+              <span class="val" :class="tempClass(t.c)">{{ t.c === null ? '—' : t.c + '°C' }}</span>
+            </div>
+            <div class="sensor-row" v-for="f in state.fans" :key="f.key">
+              <span>{{ f.label }}</span>
+              <span class="val">{{ f.rpm }} RPM</span>
+            </div>
+            <div class="sensor-row">
+              <span>Duty ventilo</span>
+              <span class="val">{{ state.pwm_pct === null ? '—' : state.pwm_pct + '%' }}</span>
+            </div>
+          </div>
+        </section>
 
-      <!-- Fan mode -->
-      <section class="card">
-        <h2>Mode ventilateur</h2>
-        <div class="btn-row">
-          <button class="btn" :class="{ active: !state.curve_active && state.fan_mode === 0 }"
-                  @click="setFan(0)">🔥 Max effort</button>
-          <button class="btn" :class="{ active: state.curve_active }"
-                  :disabled="!selectedProfile" @click="setFan(1)">🎛️ Manuel</button>
-          <button class="btn" :class="{ active: !state.curve_active && state.fan_mode === 2 }"
-                  @click="setFan(2)">🤖 Auto</button>
-        </div>
-        <p class="status-line" :class="state.stress_override ? 'danger' : 'ok'">{{ state.curve_text }}</p>
-        <p class="help-text">Max effort = ventilos à fond, fixe · Manuel = suit la courbe du profil
-          sélectionné · Auto = contrôlé par le firmware (bug connu : peut rester à 0 RPM un moment).</p>
-        <button class="btn" style="margin-top:8px;" :disabled="unsticking" @click="unstickFan">
-          {{ unsticking ? '🩹 Déblocage…' : '🩹 Débloquer les ventilos' }}
-        </button>
-        <p class="help-text">Pour le bug EC connu sur cette machine (ventilos figés, ne répondent
-          plus à aucune commande). La détection tourne aussi automatiquement en arrière-plan — ce
-          bouton est juste plus rapide si tu l'as déjà remarqué.</p>
-      </section>
+        <section class="card">
+          <h2>Ventilateurs</h2>
+          <div class="btn-row">
+            <button class="btn" :class="{ active: !state.curve_active && state.fan_mode === 0 }"
+                    @click="setFan(0)">🔥 Max</button>
+            <button class="btn" :class="{ active: state.curve_active }"
+                    :disabled="!selectedProfile" @click="setFan(1)">🎛️ Manuel</button>
+            <button class="btn" :class="{ active: !state.curve_active && state.fan_mode === 2 }"
+                    @click="setFan(2)">🤖 Auto</button>
+            <button class="btn" :disabled="unsticking" @click="unstickFan">
+              {{ unsticking ? '🩹 …' : '🩹 Débloquer' }}
+            </button>
+          </div>
+          <p class="status-line" :class="state.stress_override ? 'danger' : 'ok'">{{ state.curve_text }}</p>
+        </section>
 
-      <!-- Turbo -->
-      <section class="card">
-        <h2>Turbo CPU</h2>
-        <div class="turbo-row">
-          <input type="range" min="0" max="100" v-model.number="turboDraft"
-                 @pointerdown="draggingTurbo = true" @input="draggingTurbo = true" @change="commitTurbo" />
-          <span class="turbo-readout">{{ turboDraft === 0 ? 'OFF' : turboDraft + '%' }}</span>
-        </div>
-        <p class="help-text">0 désactive le Turbo Boost. Le pilote ne descend jamais sous {{ state.min_perf_pct }}%.</p>
-      </section>
+        <section class="card">
+          <h2>Performances</h2>
+          <div class="srow">
+            <span class="slabel">Turbo CPU</span>
+            <input type="range" min="0" max="100" v-model.number="turboDraft"
+                   @pointerdown="draggingTurbo = true" @input="draggingTurbo = true" @change="commitTurbo" />
+            <span class="sread">{{ turboDraft === 0 ? 'OFF' : turboDraft + '%' }}</span>
+          </div>
+          <div class="srow" v-if="state.cpu_clock_max">
+            <span class="slabel">Fréq. CPU</span>
+            <input type="range" :min="state.cpu_clock_min" :max="state.cpu_clock_max" step="100" v-model.number="cpuDraft"
+                   @pointerdown="draggingCpu = true" @input="draggingCpu = true" @change="commitCpu" />
+            <span class="sread">{{ cpuDraft >= state.cpu_clock_max ? 'AUTO' : cpuDraft + ' MHz' }}</span>
+          </div>
+          <div class="srow">
+            <span class="slabel">Fréq. GPU</span>
+            <input type="range" :min="gpuMin" :max="state.gpu_clock_max" step="15" v-model.number="gpuDraft"
+                   @pointerdown="draggingGpu = true" @input="draggingGpu = true" @change="commitGpu" />
+            <span class="sread">{{ gpuDraft >= state.gpu_clock_max ? 'AUTO' : gpuDraft + ' MHz' }}</span>
+          </div>
+        </section>
 
-      <!-- CPU clock cap -->
-      <section class="card" v-if="state.cpu_clock_max">
-        <h2>Fréquence CPU</h2>
-        <div class="turbo-row">
-          <input type="range" :min="state.cpu_clock_min" :max="state.cpu_clock_max" step="100" v-model.number="cpuDraft"
-                 @pointerdown="draggingCpu = true" @input="draggingCpu = true" @change="commitCpu" />
-          <span class="turbo-readout">{{ cpuDraft >= state.cpu_clock_max ? 'AUTO' : cpuDraft + ' MHz' }}</span>
-        </div>
-        <p class="help-text">Plafonne la fréquence max de tous les cœurs (les cœurs économes E-cores ne dépassent de toute façon
-          pas leur propre maximum). À fond = pas de limite. Se combine avec le Turbo ci-dessus : c'est la plus basse des
-          deux limites qui s'applique.</p>
-      </section>
+        <section class="card">
+          <h2>Énergie &amp; système</h2>
+          <div class="btn-row">
+            <button v-for="m in state.power_modes" :key="m" class="btn"
+                    :class="{ active: state.power_mode === m }" @click="setPowerMode(m)">
+              {{ powerModeIcon(m) }} {{ powerModeLabel(m) }}
+            </button>
+          </div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button class="btn" @click="lockScreen">🔒 Verrouiller</button>
+            <button class="btn" v-if="!showUnlock" @click="showUnlock = true">🔓 Déverrouiller</button>
+            <button class="btn" :class="{ active: state.sleep_blocked }" @click="toggleSleepBlock">
+              {{ state.sleep_blocked ? '🚫 Veille bloquée' : '🌙 Veille autorisée' }}
+            </button>
+            <button class="btn" :class="{ active: state.auto_lock_enabled === false }"
+                    :disabled="state.auto_lock_enabled === null" @click="toggleAutoLock">
+              {{ state.auto_lock_enabled === null ? '🔐 Verrou auto indisponible'
+                 : state.auto_lock_enabled === false ? '🔓 Verrou auto off' : '🔐 Verrou auto on' }}
+            </button>
+          </div>
+          <div v-if="showUnlock" class="unlock-row">
+            <input type="password" placeholder="Mot de passe fanctl" v-model="unlockPassword"
+                   @keyup.enter="submitUnlock" />
+            <button class="btn" :disabled="unlocking" @click="submitUnlock">OK</button>
+            <button class="btn" @click="showUnlock = false; unlockPassword = ''; unlockError = ''">✕</button>
+          </div>
+          <p class="status-line danger" v-if="unlockError">{{ unlockError }}</p>
+        </section>
+      </div>
 
-      <!-- GPU clock cap -->
-      <section class="card">
-        <h2>Fréquence GPU</h2>
-        <div class="turbo-row">
-          <input type="range" :min="gpuMin" :max="state.gpu_clock_max" step="15" v-model.number="gpuDraft"
-                 @pointerdown="draggingGpu = true" @input="draggingGpu = true" @change="commitGpu" />
-          <span class="turbo-readout">{{ gpuDraft >= state.gpu_clock_max ? 'AUTO' : gpuDraft + ' MHz' }}</span>
-        </div>
-        <p class="help-text">Plafonne la fréquence max du GPU (moins de chaleur, moins de FPS). À fond = pas de limite.
-          La limite de puissance, elle, est verrouillée par le firmware de ce portable.</p>
-      </section>
-
-      <!-- Power mode -->
-      <section class="card">
-        <h2>Mode d'énergie</h2>
-        <div class="btn-row">
-          <button v-for="m in state.power_modes" :key="m" class="btn"
-                  :class="{ active: state.power_mode === m }" @click="setPowerMode(m)">
-            {{ powerModeIcon(m) }} {{ powerModeLabel(m) }}
+      <section class="card prof-card">
+        <h2>Profils</h2>
+        <div class="tabs">
+          <button v-for="p in state.profiles" :key="p.id" class="tab"
+                  :class="{ active: p.id === state.selected_id }" @click="selectProfile(p.id)">
+            {{ p.name }}<span v-if="p.id === state.default_profile_id" title="Appliqué au démarrage du PC"> ★</span>
           </button>
+          <button class="tab add" v-if="state.profiles.length < maxProfiles" @click="createProfile">+ Nouveau</button>
         </div>
-        <p class="help-text">Performance n'est jamais proposé. Basculer de profil applique le mode
-          enregistré avec lui, le cas échéant.</p>
-      </section>
 
-      <!-- System: lock / unlock / sleep-block -->
-      <section class="card">
-        <h2>Système</h2>
-        <div class="btn-row">
-          <button class="btn" @click="lockScreen">🔒 Verrouiller</button>
-          <button class="btn" :class="{ active: state.sleep_blocked }" @click="toggleSleepBlock">
-            {{ state.sleep_blocked ? '🚫 Veille bloquée' : '🌙 Veille autorisée' }}
-          </button>
-          <button class="btn" v-if="!showUnlock" @click="showUnlock = true">🔓 Déverrouiller</button>
+        <div class="profile-grid" v-if="selectedProfile">
+          <div class="curve-col">
+            <CurveEditor v-model:points="editingPoints" :boost="boostOn" @commit="markDirty" />
+            <div class="prof-actions">
+              <button class="btn" @click="saveProfile">💾 Enregistrer</button>
+              <button class="btn" @click="toggleDefaultProfile">
+                {{ selectedProfile.id === state.default_profile_id ? '★ Défaut' : '☆ Par défaut' }}
+              </button>
+              <button class="btn" @click="renameProfile">✏️ Renommer</button>
+              <button class="btn danger-outline" @click="deleteProfile">🗑️ Supprimer</button>
+              <span class="status-line" v-if="dirty" style="color:var(--warn)">modifié, non enregistré</span>
+              <span class="status-line ok" v-else-if="justSaved">enregistré ✓</span>
+            </div>
+            <ul class="attached" v-if="attachedItems.length">
+              <li v-for="it in attachedItems" :key="it.key">
+                <span>{{ it.text }}</span>
+                <button class="x" type="button" title="Détacher ce réglage du profil" @click="detach(it.key)">✕</button>
+              </li>
+            </ul>
+          </div>
+          <PointsTable v-model:points="editingPoints" :boost="boostOn" @commit="markDirty" />
         </div>
-        <div class="btn-row" style="margin-top:7px;">
-          <button class="btn" :class="{ active: state.auto_lock_enabled === false }"
-                  :disabled="state.auto_lock_enabled === null" @click="toggleAutoLock">
-            {{ state.auto_lock_enabled === null ? '🔐 Verrouillage auto (indisponible)'
-               : state.auto_lock_enabled === false ? '🔓 Verrouillage auto désactivé' : '🔐 Verrouillage auto actif' }}
-          </button>
-        </div>
-        <div v-if="showUnlock" style="margin-top:9px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <input type="password" placeholder="Mot de passe fanctl" v-model="unlockPassword"
-                 @keyup.enter="submitUnlock"
-                 style="flex:1; min-width:160px; padding:7px 10px; border-radius:8px; border:1px solid var(--border); background:var(--surface); color:var(--text);" />
-          <button class="btn" style="flex:0 0 auto;" :disabled="unlocking" @click="submitUnlock">Confirmer</button>
-          <button class="btn" style="flex:0 0 auto;" @click="showUnlock = false; unlockPassword = ''; unlockError = ''">Annuler</button>
-        </div>
-        <p class="help-text" style="color:var(--danger)" v-if="unlockError">{{ unlockError }}</p>
-        <p class="help-text">Veille bloquée = aucune mise en veille possible (inactivité, couvercle…)
-          jusqu'à réautorisation ici. Verrouillage auto désactivé = plus besoin de retaper le mot de
-          passe Ubuntu après 15 min d'inactivité — pense à le réactiver (ou à verrouiller toi-même) en
-          partant. Déverrouiller redemande le mot de passe <strong>fanctl</strong> (pas celui d'Ubuntu,
-          pas d'équivalent distant à celui-ci).</p>
+        <p v-else class="status-line">Crée un profil (+) pour commencer.</p>
       </section>
     </div>
 
-    <!-- Screens, brightness, night mode -->
-    <section class="card" style="margin-top:10px;">
-      <h2>Écrans &amp; luminosité</h2>
-      <div class="screens-body">
-        <div class="screens-map">
-          <DisplayMap :monitors="displays" :selected="pendingScreens" @toggle="togglePending" />
-          <p class="help-text">Disposition réelle du bureau. Clique un écran pour l'allumer ou l'éteindre
-            (au moins un reste allumé), puis <strong>Appliquer</strong>. Un contour orange = changement
-            en attente. Au redémarrage, tout revient à ta disposition habituelle.</p>
-        </div>
-        <div class="screens-side">
-          <div class="btn-row">
-            <button class="btn" :disabled="!screensChanged || applyingScreens" @click="applyScreens">✅ Appliquer</button>
-            <button class="btn" :disabled="!screensChanged" @click="resetPending">↩️ Annuler</button>
-          </div>
-          <div class="btn-row">
-            <button class="btn" :disabled="applyingScreens" @click="allScreensOn">💡 Tout allumer</button>
-            <button class="btn" title="Relire l'état réel des écrans" @click="refreshDisplays">🔄</button>
-          </div>
-
-          <div class="sensor-row"><span><strong>Luminosité par écran</strong> (appliquée au relâchement du curseur)</span></div>
-          <p class="help-text" v-if="!screenList.length">Recherche des écrans…</p>
-          <div v-for="s in screenList" :key="s.key" class="screen-bright">
-            <div class="sensor-row">
-              <span>{{ s.name }} <span class="screen-conn">{{ s.connector }}</span></span>
-              <span class="screen-kind" :class="{ veil: s.backend === 'dim' }">{{ backendLabel(s) }}</span>
-            </div>
-            <div class="slider-row">
-              <input type="range" :min="s.min" max="100" v-model.number="s.draft"
-                     :disabled="s.backend === 'none'" @pointerdown="s.dragging = true" @input="s.dragging = true"
-                     @change="commitScreen(s)" />
-              <span class="slider-readout" :class="{ pending: s.draft !== s.level }">{{ s.draft ?? '—' }}%</span>
-            </div>
-            <p class="help-text" v-if="s.backend === 'none'">{{ s.note }}</p>
-          </div>
-          <p class="help-text" v-if="screenList.some((s) => s.backend === 'dim')">
-            « Voile » : cet écran n'a pas de réglage matériel accessible (dock DisplayLink, pas de DDC/CI).
-            L'image est assombrie par le bureau, le rétroéclairage reste à fond. Minimum 10 %.</p>
-          <p class="help-text">
-            <button class="btn" title="Relire la luminosité réelle des écrans" @click="refreshScreens(true)">🔄 Relire</button>
-            Les réglages sont mémorisés par écran (même débranché puis rebranché, même sur un autre port).</p>
-
+    <!-- ============ Tab 2: screens ============ -->
+    <div v-show="tab === 'screens'" class="scr-layout">
+      <section class="card">
+        <h2>Disposition</h2>
+        <DisplayMap :monitors="displays" :selected="pendingScreens" @toggle="togglePending" />
+        <div class="btn-row" style="margin-top:8px;">
+          <button class="btn" :disabled="!screensChanged || applyingScreens" @click="applyScreens">✅ Appliquer</button>
+          <button class="btn" :disabled="!screensChanged" @click="resetPending">↩️ Annuler</button>
+          <button class="btn" :disabled="applyingScreens" @click="allScreensOn">💡 Tout allumer</button>
+          <button class="btn" title="Relire l'état réel des écrans" @click="refreshDisplays(); refreshScreens(true)">🔄</button>
           <button class="btn" :class="{ active: state.night_mode_active }"
-                  :disabled="!state.night_mode_active && !state.has_night_profile" @click="toggleNightMode">
-            {{ state.night_mode_active ? '☀️ Repasser en mode jour' : '🌙 Activer le mode nuit' }}
+                  :disabled="!state.night_mode_active && !state.has_night_profile" @click="toggleNightMode"
+                  :title="state.has_night_profile || state.night_mode_active ? '' : 'Nécessite un profil nommé « night mode »'">
+            {{ state.night_mode_active ? '☀️ Mode jour' : '🌙 Mode nuit' }}
           </button>
-          <p class="help-text" v-if="!state.has_night_profile && !state.night_mode_active">
-            Nécessite un profil nommé <strong>"night mode"</strong>.</p>
-          <p class="help-text">Mode nuit : éteint les écrans externes, garde celui du laptop allumé au
-            minimum de luminosité et passe sur le profil "night mode". Mode jour restaure les écrans, la
-            luminosité et le profil d'avant.</p>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Profiles + curve -->
-    <section class="card" style="margin-top:10px;">
-      <h2>Profils</h2>
-      <div class="tabs">
-        <button v-for="p in state.profiles" :key="p.id" class="tab"
-                :class="{ active: p.id === state.selected_id }" @click="selectProfile(p.id)">
-          {{ p.name }}<span v-if="p.id === state.default_profile_id" title="Appliqué au démarrage du PC"> ★</span>
-        </button>
-        <button class="tab add" v-if="state.profiles.length < maxProfiles" @click="createProfile">+ Nouveau</button>
-      </div>
-
-      <div class="profile-body" v-if="selectedProfile">
-        <div class="curve-col">
-          <CurveEditor v-model:points="editingPoints" :boost="boostOn" @commit="markDirty" />
+      <section class="card">
+        <h2>Luminosité</h2>
+        <p class="status-line" v-if="!screenList.length">Recherche des écrans…</p>
+        <div v-for="s in screenList" :key="s.key" class="screen-bright">
+          <div class="sensor-row">
+            <span>{{ s.name }} <span class="screen-conn">{{ s.connector }}</span></span>
+            <span class="screen-kind" :class="{ veil: s.backend === 'dim' }">{{ backendLabel(s) }}</span>
+          </div>
+          <div class="slider-row">
+            <input type="range" :min="s.min" max="100" v-model.number="s.draft"
+                   :disabled="s.backend === 'none'" @pointerdown="s.dragging = true" @input="s.dragging = true"
+                   @change="commitScreen(s)" />
+            <span class="slider-readout" :class="{ pending: s.draft !== s.level }">{{ s.draft ?? '—' }}%</span>
+          </div>
+          <p class="help-text" v-if="s.backend === 'none'">{{ s.note }}</p>
         </div>
-        <div class="side-col">
-          <p class="help-text" style="margin-top:0;">Réglages enregistrés dans ce profil :</p>
-          <ul class="attached" v-if="attachedItems.length">
-            <li v-for="it in attachedItems" :key="it.key">
-              <span>{{ it.text }}</span>
-              <button class="x" type="button" title="Détacher ce réglage du profil" @click="detach(it.key)">✕</button>
-            </li>
-          </ul>
-          <p class="help-text" v-else style="margin-top:0;">Aucun — <strong>Enregistrer</strong> y attache tout.</p>
-          <button class="btn" @click="saveProfile">💾 Enregistrer</button>
-          <button class="btn" @click="toggleDefaultProfile">
-            {{ selectedProfile.id === state.default_profile_id ? '★ Défaut au démarrage' : '☆ Définir par défaut' }}
-          </button>
-          <button class="btn" @click="renameProfile">✏️ Renommer</button>
-          <button class="btn danger-outline" @click="deleteProfile">🗑️ Supprimer</button>
-          <span class="status-line" v-if="dirty" style="color:var(--warn)">modifié, non enregistré</span>
-          <span class="status-line ok" v-else-if="justSaved">enregistré ✓</span>
-          <p class="help-text"><strong>Enregistrer</strong> attache à ce profil la courbe ET l'état actuel
-            de tout le reste : turbo, fréquence CPU, énergie, veille, verrouillage auto, luminosité de CHAQUE écran, écrans allumés,
-            mode nuit. Choisir ce profil les réapplique.</p>
-        </div>
-      </div>
-      <p v-else class="help-text">Crée un profil (+) pour commencer.</p>
+      </section>
 
-      <!-- Points as a table: same data as the graph, editable by typing -->
-      <PointsTable v-if="selectedProfile" v-model:points="editingPoints" :boost="boostOn" @commit="markDirty" />
-      <p v-if="selectedProfile" class="help-text">
-        Plancher de sécurité (pointillés) : {{ boostOn ? 'Turbo activé — plancher strict' : 'Turbo désactivé — plancher abaissé' }}.
-        Les 85–89°C montent progressivement, seul 90°C = 100 %.
-      </p>
-    </section>
+      <section class="card win-card">
+        <WindowsTable v-if="tab === 'screens'" :screens="screenList" @error="(m) => (errorMsg = m)" />
+      </section>
+    </div>
 
-    <footer class="pagefoot">fanctl — gestion distante</footer>
+    <footer class="pagefoot">fanctl</footer>
   </template>
 </template>
 
@@ -247,9 +193,15 @@ import { api, watchState } from './api.js'
 import CurveEditor from './components/CurveEditor.vue'
 import PointsTable from './components/PointsTable.vue'
 import DisplayMap from './components/DisplayMap.vue'
+import WindowsTable from './components/WindowsTable.vue'
 import { MAX_PROFILES } from './curveMath.js'
 
 const state = ref(null)
+const tab = ref(localStorage.getItem('fanctl.tab') === 'screens' ? 'screens' : 'system')
+function setTab(t) {
+  tab.value = t
+  localStorage.setItem('fanctl.tab', t)
+}
 const errorMsg = ref('')
 const turboDraft = ref(0)
 const gpuDraft = ref(3105)

@@ -28,6 +28,8 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .auth import COOKIE, SESSION_DAYS, Auth, AuthMiddleware, client_ip, parse_form, session_cookie
+from . import fanctl_core  # noqa: F401
+import windows
 from .control import ControlError, FanController
 from .events import EventBus
 
@@ -255,6 +257,48 @@ async def set_screen_brightness(body: dict = Body(...)):
     if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not 0 <= pct <= 100:
         raise ControlError("pct must be a number 0-100")
     return {"key": key, "pct": await control.set_screen_level(key, float(pct))}
+
+
+@app.get("/api/windows")
+async def get_windows():
+    return await control.windows_call(windows.state)
+
+
+@app.put("/api/windows/rule")
+async def put_window_rule(body: dict = Body(...)):
+    if not isinstance(body.get("id"), str) or not body["id"].strip():
+        raise ControlError("id must be an application id (WM_CLASS)")
+    return await control.windows_call(windows.set_rule, body)
+
+
+@app.post("/api/windows/delete")
+async def delete_window_rule(body: dict = Body(...)):
+    if not isinstance(body.get("id"), str) or not body["id"]:
+        raise ControlError("id must be an application id")
+    await control.windows_call(windows.delete_rule, body["id"])
+    return {"ok": True}
+
+
+@app.post("/api/windows/capture")
+async def capture_window(body: dict = Body(...)):
+    if not isinstance(body.get("id"), str) or not body["id"]:
+        raise ControlError("id must be an application id")
+    return await control.windows_call(windows.capture, body["id"])
+
+
+@app.post("/api/windows/apply")
+async def apply_windows(body: dict = Body(default={})):
+    rid = body.get("id")
+    if rid is not None and not isinstance(rid, str):
+        raise ControlError("id must be a string or null")
+    return {"moved": await control.windows_call(windows.apply, rid)}
+
+
+@app.put("/api/windows/options")
+async def put_window_options(body: dict = Body(...)):
+    opts = {k: bool(body[k]) for k in ("enabled", "auto_create", "reapply_on_layout") if k in body}
+    await control.windows_call(windows.set_options, opts)
+    return await control.windows_call(windows.state)
 
 
 @app.post("/api/brightness")

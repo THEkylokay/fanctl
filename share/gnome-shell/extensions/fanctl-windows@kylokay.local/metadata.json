@@ -1,0 +1,8 @@
+{
+  "uuid": "fanctl-windows@kylokay.local",
+  "name": "fanctl Windows",
+  "description": "Remet chaque fenêtre sur le bon écran (identifié par son EDID, pas par son numéro) avec la bonne taille. Table de règles pilotée par fanctl via D-Bus org.fanctl.Windows.",
+  "shell-version": ["49", "50"],
+  "session-modes": ["user", "unlock-dialog"],
+  "version": 1
+}

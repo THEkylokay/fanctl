@@ -32,6 +32,7 @@ from . import fanctl_core  # noqa: F401
 import windows
 from .control import ControlError, FanController
 from .events import EventBus
+from .shutdown import ShutdownError, ShutdownManager
 
 log = logging.getLogger("fanctl_web.api")
 
@@ -42,6 +43,8 @@ _CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inli
 
 bus = EventBus()
 control = FanController()
+shutdown_mgr = ShutdownManager()
+control.extra_snapshot = lambda: {"shutdown": shutdown_mgr.snapshot()}
 auth: Auth | None = None
 
 
@@ -50,9 +53,11 @@ async def lifespan(_app: FastAPI):
     global auth
     auth = Auth()  # refuses to start without AUTH_USERNAME/AUTH_PASSWORD
     control.start(on_tick=bus.send_state)
+    shutdown_mgr.start()
     try:
         yield
     finally:
+        await shutdown_mgr.stop()
         await control.stop()
 
 
@@ -317,6 +322,40 @@ async def set_night_mode(body: dict = Body(...)):
     else:
         await control.exit_night_mode()
     return control.snapshot()
+
+
+# --- arrêt propre ----------------------------------------------------------------------------
+def _shutdown_call(fn, *args):
+    try:
+        fn(*args)
+    except ShutdownError as exc:
+        raise ControlError(str(exc)) from exc
+    return control.snapshot()
+
+
+@app.post("/api/shutdown/start")
+async def shutdown_start(body: dict = Body(default={})):
+    return _shutdown_call(shutdown_mgr.begin, bool(body.get("force")))
+
+
+@app.post("/api/shutdown/cancel")
+async def shutdown_cancel():
+    return _shutdown_call(shutdown_mgr.cancel)
+
+
+@app.post("/api/shutdown/dismiss")
+async def shutdown_dismiss():
+    return _shutdown_call(shutdown_mgr.dismiss)
+
+
+@app.put("/api/shutdown/schedule")
+async def shutdown_schedule(body: dict = Body(...)):
+    return _shutdown_call(shutdown_mgr.schedule, body.get("at"))
+
+
+@app.delete("/api/shutdown/schedule")
+async def shutdown_unschedule():
+    return _shutdown_call(shutdown_mgr.unschedule)
 
 
 # --- profiles --------------------------------------------------------------------------------

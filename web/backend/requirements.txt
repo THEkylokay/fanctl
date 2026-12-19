@@ -6,6 +6,7 @@
 # (mode nuit, écrans externes) — sa structure imbriquée n'est pas raisonnable à
 # écrire à la main en syntaxe dbus-send/gdbus ligne de commande. Pure Python,
 # pas d'extension C.
+# websockets : client de l'API WebSocket d'OBS (arrêt propre, voir shutdown.py).
 annotated-doc==0.0.5
 dbus-next==0.2.3
 annotated-types==0.8.0
@@ -20,3 +21,4 @@ starlette==1.7.0
 typing-inspection==0.4.4
 typing_extensions==4.16.0
 uvicorn==0.54.0
+websockets==17.4

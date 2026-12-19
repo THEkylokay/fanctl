@@ -15,6 +15,12 @@ services:
     # silence. Mêmes privilèges que le pkexec root que l'app de bureau utilise
     # déjà sur l'hôte — rien de plus large que ça.
     privileged: true
+    # Voir les processus de l'HÔTE (OBS, Chrome, Brave) pour l'arrêt propre du PC (Système > Arrêt propre).
+    # Le conteneur est déjà privilégié : ça n'ajoute pas de droit, seulement la visibilité des PID.
+    pid: host
+    # Pour joindre le WebSocket d'OBS qui tourne sur l'hôte.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     mem_limit: ${APP_MEM_LIMIT:-512m}
     pids_limit: 256
     # GPU NVIDIA (température uniquement, pas de calcul/encodage) : nécessite
@@ -33,6 +39,12 @@ services:
       # which has to connect as that exact user (see core.py's _session_dconf).
       FANCTL_SESSION_UID: ${FANCTL_SESSION_UID:-1000}
       TZ: ${TZ:-Europe/Paris}
+      # Arrêt propre : WebSocket d'OBS (Outils > Réglages du serveur WebSocket). Sans mot de passe ici,
+      # l'arrêt propre refuse de fermer OBS tant qu'il ne peut pas lui parler (sauf « forcer »).
+      OBS_WS_HOST: ${OBS_WS_HOST:-host.docker.internal}
+      OBS_WS_PORT: ${OBS_WS_PORT:-4455}
+      OBS_WS_PASSWORD: ${OBS_WS_PASSWORD:-}
+      FANCTL_SHUTDOWN_DRY_RUN: ${FANCTL_SHUTDOWN_DRY_RUN:-0}
     volumes:
       # Accès matériel réel : sysfs (ventilos, températures, turbo CPU, mode
       # d'énergie ACPI). Tout le sous-arbre plutôt que des fichiers isolés —

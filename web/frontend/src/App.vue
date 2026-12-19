@@ -104,6 +104,8 @@
           </div>
           <p class="status-line danger" v-if="unlockError">{{ unlockError }}</p>
         </section>
+
+        <ShutdownCard :sd="state.shutdown" @state="(r) => applySnapshot(r && r.state ? r.state : r)" />
       </div>
 
       <section class="card prof-card">
@@ -215,6 +217,7 @@ import CurveEditor from './components/CurveEditor.vue'
 import PointsTable from './components/PointsTable.vue'
 import DisplayMap from './components/DisplayMap.vue'
 import WindowsTable from './components/WindowsTable.vue'
+import ShutdownCard from './components/ShutdownCard.vue'
 import { MAX_PROFILES } from './curveMath.js'
 
 const state = ref(null)

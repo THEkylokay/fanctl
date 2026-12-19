@@ -66,6 +66,11 @@ export const api = {
   setWindowOptions: (o) => request('PUT', '/api/windows/options', o),
   setScreenBrightness: (key, pct) => request('POST', '/api/screens/brightness', { key, pct }),
   setBrightness: (pct) => request('POST', '/api/brightness', { pct }),
+  shutdownStart: (force = false) => request('POST', '/api/shutdown/start', { force }),
+  shutdownCancel: () => request('POST', '/api/shutdown/cancel'),
+  shutdownDismiss: () => request('POST', '/api/shutdown/dismiss'),
+  shutdownSchedule: (at) => request('PUT', '/api/shutdown/schedule', { at }),
+  shutdownUnschedule: () => request('DELETE', '/api/shutdown/schedule'),
 }
 
 // Flux d'état en direct (SSE). onState est appelé à chaque mise à jour, y compris

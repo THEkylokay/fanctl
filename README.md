@@ -109,6 +109,17 @@ Two tabs: **Système** (sensors, fans, sliders, power, profiles) and **Écrans**
   number, which changes every boot). X/Y are relative to that screen. *Suivi* updates the rule when you move the
   window; 📥 takes the window's current position; ▶ applies it now. A rule whose screen is unplugged is left alone.
   Requires the `fanctl-windows` GNOME Shell extension (log out / in once after installing; it replaces Deja Window).
+- **Clean shutdown** (*⏻ Arrêt propre*): meant for the phone. It stops OBS gracefully (every recording, stream,
+  replay buffer and virtual camera is stopped through obs-websocket and OBS waits for the file to be finalized,
+  up to 10 min), closes Chrome and Brave (SIGTERM, SIGKILL after 10 s) at the same time, shows a 10 s cancellable
+  countdown, then powers the PC off (logind). *Éteindre le…* schedules ONE shutdown, at most 5 days ahead (no
+  recurrence); an event missed by more than 5 min (server down) is dropped. If OBS runs but its websocket cannot
+  be reached nothing is closed and a *Éteindre quand même* button offers to force it. Setup: in OBS enable
+  *Outils → Réglages du serveur WebSocket* (port 4455, with a password), put `OBS_WS_PASSWORD=…` in `web/.env`,
+  then `docker compose up -d`. The container needs `pid: host` (already in the compose file) to see and signal host
+  processes; if a firewall blocks docker → host, allow it with `sudo ufw allow from 172.16.0.0/12 to any port 4455`.
+  `FANCTL_SHUTDOWN_DRY_RUN=1` closes the apps but never powers off (for testing). Apps are listed in
+  `web/backend/fanctl_web/shutdown.py` (`DEFAULT_APPS`: `obs` = graceful, the others = kill).
 
 ## Fan Curve profiles
 

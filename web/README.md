@@ -57,3 +57,10 @@ ne contient que `low-power` et `balanced`. Une tentative d'écrire
 bureau (`~/.config/fanctl`) : les profils et réglages sont partagés, pas
 dupliqués. Un profil créé/modifié dans l'un est visible dans l'autre au
 prochain chargement.
+
+## Arrêt propre
+
+Carte « ⏻ Arrêt propre » (onglet Système) : stoppe OBS proprement (enregistrements via obs-websocket, 10 min max),
+ferme Chrome et Brave, puis éteint le PC. Une extinction unique peut être programmée jusqu'à 5 jours à l'avance.
+Prérequis : serveur WebSocket d'OBS activé + `OBS_WS_PASSWORD` dans `.env`, `pid: host` dans le compose (déjà fait).
+Détails dans le README principal (« Clean shutdown »). Pour tester sans éteindre : `FANCTL_SHUTDOWN_DRY_RUN=1`.

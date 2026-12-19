@@ -211,3 +211,20 @@ footer.pagefoot { text-align: center; color: var(--muted); font-size: 11px; marg
 .screen-kind.veil { color: var(--warn); }
 
 .slider-readout.pending { color: var(--warn); }
+
+/* Arrêt propre */
+.shut-badge { font-size: 11px; font-weight: 600; margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--warn); color: #fff; vertical-align: middle; }
+.shut-apps { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+.shut-app.on { color: var(--text); }
+.shut-app .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--border); }
+.shut-app .dot.live { background: var(--ok); }
+.shut-steps { list-style: none; margin: 0 0 6px; padding: 0; font-size: 13px; }
+.shut-steps li { display: flex; gap: 8px; padding: 2px 0; align-items: baseline; }
+.shut-steps .ico { width: 1.2em; text-align: center; }
+.shut-steps .det { color: var(--muted); font-size: 12px; }
+.shut-steps li.done .ico { color: var(--ok); }
+.shut-steps li.error .ico { color: var(--danger); }
+.shut-steps li.skipped { color: var(--muted); }
+.shut-sched { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
+.shut-sched input[type="datetime-local"] { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+.shut-sched .muted { color: var(--muted); }

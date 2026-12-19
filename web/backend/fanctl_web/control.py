@@ -110,6 +110,7 @@ class FanController:
         self._screen_locks: dict[str, asyncio.Lock] = {}
         self._task: asyncio.Task | None = None
         self._on_tick = None  # optional callback(snapshot) set by api.py for SSE
+        self.extra_snapshot = None  # optional callable() -> dict merged into every snapshot (api.py)
 
     # A recorded problem is only worth showing while it's recent: the UI has
     # no way to dismiss one, and a stale "écrans : ..." from an hour ago would
@@ -1078,4 +1079,5 @@ class FanController:
             "selected_id": self.selected_id,
             "default_profile_id": self._default_profile_id,
             "last_error": self._last_error,
+            **(self.extra_snapshot() if self.extra_snapshot else {}),
         }

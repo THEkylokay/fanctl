@@ -4,6 +4,13 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Clean shutdown from the web UI ("⏻ Arrêt propre").** Stops OBS gracefully (recordings, stream, replay buffer
+  and virtual camera are stopped over obs-websocket and awaited, 10 min max, then OBS gets SIGTERM — a plain kill
+  corrupts OBS's state), closes Chrome and Brave in parallel (SIGTERM → SIGKILL after 10 s), 10 s cancellable
+  countdown, then `PowerOff` through logind. One-off scheduled shutdown (`PUT/DELETE /api/shutdown/schedule`),
+  at most 5 days ahead, persisted in `~/.config/fanctl/shutdown.json`. Aborts before closing anything if OBS runs
+  but its websocket is unreachable (button to force). New env: `OBS_WS_PASSWORD`, `OBS_WS_HOST`, `OBS_WS_PORT`,
+  `FANCTL_SHUTDOWN_DRY_RUN`; the compose file now uses `pid: host` and `host.docker.internal`.
 - **Up to 20 profiles, shown as a dropdown when they stop fitting.** `MAX_PROFILES` 8 → 20. The web
   UI keeps the tab row while all tabs fit on one row and there are at most 8 profiles, and switches
   to a dropdown (with a `n / 20` counter) otherwise; the desktop app does the same beyond 8. When the

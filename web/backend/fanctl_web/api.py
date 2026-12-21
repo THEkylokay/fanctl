@@ -38,7 +38,7 @@ from .shutdown import ShutdownError, ShutdownManager
 log = logging.getLogger("fanctl_web.api")
 
 STATIC_DIR = Path(os.environ.get("FANCTL_STATIC_DIR", "/app/static"))
-_CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+_CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
         "script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; "
         "base-uri 'self'; form-action 'self'; object-src 'none'")
 

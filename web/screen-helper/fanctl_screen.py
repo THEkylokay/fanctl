@@ -417,11 +417,16 @@ class Backend:
         with self.lock:
             ls = self.leases.get(key)
             if ls is None:
-                ls = self.leases[key] = [self.acquire(mon_id, w, q, fps), time.time()]
+                ls = self.leases[key] = [self.acquire(mon_id, w, q, fps), time.time(), time.time()]
             ls[1] = time.time()
             self.last_use = ls[1]
             br = ls[0]
         seq, jpeg = br.wait_frame(since, wait)
+        if jpeg is None:                       # pas encore d'image : on attend la première (sans boucle serrée côté client)
+            seq, jpeg = br.wait_frame(0, 1.0)
+            if jpeg is None and time.time() - ls[2] > 8:   # flux muet depuis 8 s : on repart d'une session neuve
+                self.close_session()
+                raise ScreenUnavailable("pas d'image reçue de l'écran")
         return seq, jpeg
 
     def reap(self) -> None:

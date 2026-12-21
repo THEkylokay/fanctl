@@ -432,7 +432,7 @@ class Backend:
     def reap(self) -> None:
         now = time.time()
         with self.lock:
-            for key, (br, last) in list(self.leases.items()):
+            for key, (br, last, _born) in list(self.leases.items()):
                 if now - last > 4.0:
                     del self.leases[key]
                     self.release(br)

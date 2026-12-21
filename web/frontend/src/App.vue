@@ -210,6 +210,19 @@
             <input type="range" min="30" max="100" v-model.number="s.ceilDraft" @change="commitCeiling(s)" />
             <span class="slider-readout">{{ s.ceilDraft }}%</span>
           </div>
+          <p class="help-text" style="margin-top:10px;">
+            <b>Par mesure :</b> mets les écrans à 100 %, affiche du blanc plein écran sur chacun, pose le capteur de
+            lumière du téléphone à plat dessus (appli lux-mètre) et note les lux lus.
+          </p>
+          <div v-for="s in screenList" :key="s.key + 'l'" class="slider-row">
+            <span class="srow-label">{{ s.connector }}</span>
+            <input type="number" min="1" step="any" inputmode="decimal" placeholder="lux" v-model.number="luxByKey[s.key]"
+                   style="flex:1; min-width:0;" />
+          </div>
+          <div class="btn-row">
+            <button class="btn" :disabled="luxCount < 2 || veilBusy" @click="applyLux">🧮 Calculer les plafonds</button>
+            <button class="btn" @click="resetCeilings">↩️ Plafonds à 100 %</button>
+          </div>
         </details>
         <div v-for="s in screenList" :key="s.key" class="screen-bright">
           <div class="sensor-row">
@@ -239,7 +252,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api, watchState } from './api.js'
 import CurveEditor from './components/CurveEditor.vue'
 import PointsTable from './components/PointsTable.vue'
@@ -504,6 +517,34 @@ async function toggleVeilAll() {
     errorMsg.value = e.message || String(e)
   } finally {
     veilBusy.value = false
+  }
+}
+// Mesures au lux-mètre (faites avec les plafonds actuels) -> nouveaux plafonds : le plus faible écran garde
+// son maximum, les autres sont ramenés à son niveau (au plus 30 % de baisse : plancher du calibrage).
+const luxByKey = reactive({})
+const luxCount = computed(() => screenList.value.filter((s) => luxByKey[s.key] > 0).length)
+async function applyLux() {
+  const rows = screenList.value.filter((s) => luxByKey[s.key] > 0)
+  const full = rows.map((s) => ({ s, full: luxByKey[s.key] / Math.max(0.3, (s.ceiling || 100) / 100) }))   // lux à plafond 100 %
+  const target = Math.min(...full.map((r) => r.full))
+  veilBusy.value = true
+  try {
+    for (const r of full) {
+      r.s.ceilDraft = Math.max(30, Math.min(100, Math.round((target / r.full) * 100)))
+      const res = await api.setScreenCeiling(r.s.key, r.s.ceilDraft)
+      r.s.ceiling = res.pct
+    }
+    await refreshScreens(true)
+  } catch (e) {
+    errorMsg.value = e.message || String(e)
+  } finally {
+    veilBusy.value = false
+  }
+}
+async function resetCeilings() {
+  for (const s of screenList.value) {
+    s.ceilDraft = 100
+    await commitCeiling(s)
   }
 }
 async function commitCeiling(s) {

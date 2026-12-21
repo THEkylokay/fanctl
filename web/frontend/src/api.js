@@ -71,6 +71,11 @@ export const api = {
   shutdownDismiss: () => request('POST', '/api/shutdown/dismiss'),
   shutdownSchedule: (at) => request('PUT', '/api/shutdown/schedule', { at }),
   shutdownUnschedule: () => request('DELETE', '/api/shutdown/schedule'),
+  remote: () => request('GET', '/api/remote'),
+  setRemote: (enabled) => request('PUT', '/api/remote', { enabled }),
+  setRemoteControls: (armed, password) => request('POST', '/api/remote/controls', { armed, password }),
+  remoteMonitors: () => request('GET', '/api/remote/monitors'),
+  remoteInput: (events) => request('POST', '/api/remote/input', { events }),
 }
 
 // Flux d'état en direct (SSE). onState est appelé à chaque mise à jour, y compris

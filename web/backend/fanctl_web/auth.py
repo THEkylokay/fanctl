@@ -65,6 +65,10 @@ class Auth:
             return False
         return True
 
+    def session_id(self, token: str | None) -> str:
+        """Identifiant opaque (empreinte) d'une session, pour y attacher un état sans garder le jeton."""
+        return self._digest(token or "")
+
     def create_session(self) -> str:
         token = secrets.token_urlsafe(32)
         self._sessions[self._digest(token)] = time.time() + SESSION_DAYS * 86400

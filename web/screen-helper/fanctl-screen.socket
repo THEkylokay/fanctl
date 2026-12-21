@@ -1,0 +1,10 @@
+[Unit]
+Description=fanctl — socket du bureau à distance (réveille le service seulement à la demande)
+
+[Socket]
+# %t = $XDG_RUNTIME_DIR (/run/user/<uid>) : dossier que le conteneur fanctl-web monte déjà.
+ListenStream=%t/fanctl-screen.sock
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

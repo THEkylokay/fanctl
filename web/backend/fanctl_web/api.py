@@ -32,6 +32,7 @@ from . import fanctl_core  # noqa: F401
 import windows
 from .control import ControlError, FanController
 from .events import EventBus
+from .remote import RemoteError, RemoteScreen
 from .shutdown import ShutdownError, ShutdownManager
 
 log = logging.getLogger("fanctl_web.api")
@@ -44,6 +45,7 @@ _CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inli
 bus = EventBus()
 control = FanController()
 shutdown_mgr = ShutdownManager()
+remote = RemoteScreen()
 control.extra_snapshot = lambda: {"shutdown": shutdown_mgr.snapshot()}
 auth: Auth | None = None
 
@@ -91,6 +93,11 @@ class SecurityHeaders:
 
 app.add_middleware(AuthMiddleware, auth_getter=lambda: auth)  # intérieur : barrière d'authentification
 app.add_middleware(SecurityHeaders)                            # extérieur : en-têtes sur TOUTES les réponses
+
+
+@app.exception_handler(RemoteError)
+async def _remote_error(_request: Request, exc: RemoteError):
+    return JSONResponse({"error": str(exc)}, status_code=exc.status)
 
 
 @app.exception_handler(ControlError)
@@ -396,6 +403,73 @@ async def update_profile(profile_id: str, body: dict = Body(...)):
 async def delete_profile(profile_id: str):
     await control.delete_profile(profile_id)
     return control.snapshot()
+
+
+# --- bureau à distance (voir remote.py : trois verrous, désactivé par défaut) ------------------------
+def _sid(request: Request) -> str:
+    return auth.session_id(request.cookies.get(COOKIE))
+
+
+def _int(value, lo: int, hi: int, default: int) -> int:
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+@app.get("/api/remote")
+async def remote_state(request: Request):
+    return remote.snapshot(_sid(request))
+
+
+@app.put("/api/remote")
+async def remote_enable(request: Request, body: dict = Body(...)):
+    remote.set_enabled(bool(body.get("enabled")))
+    return remote.snapshot(_sid(request))
+
+
+@app.post("/api/remote/controls")
+async def remote_controls(request: Request, body: dict = Body(...)):
+    """Arme (mot de passe fanctl re-demandé, même verrou que le déverrouillage) ou désarme la souris/le clavier."""
+    remote.require_enabled()
+    if not body.get("armed"):
+        remote.disarm(_sid(request))
+        return remote.snapshot(_sid(request))
+    ok, error = await auth.check_password(client_ip(request), str(body.get("password", "")))
+    if not ok:
+        message = ("Trop de tentatives, réessaie dans %s min." % error.split(":", 1)[1]
+                   if error.startswith("locked:") else "Mot de passe incorrect.")
+        return JSONResponse({"error": message}, status_code=403)   # 403 et pas 401 : la session reste valide
+    remote.arm(_sid(request))
+    return remote.snapshot(_sid(request))
+
+
+@app.get("/api/remote/monitors")
+async def remote_monitors():
+    remote.require_enabled()
+    return await remote.request("GET", "/monitors")
+
+
+@app.get("/api/remote/stream")
+async def remote_stream(mon: str, w: int = 1280, q: int = 60, fps: int = 12):
+    remote.require_enabled()
+    path = "/stream?mon=%s&w=%d&q=%d&fps=%d" % (remote.check_monitor(mon), _int(w, 160, 2560, 1280),
+                                                 _int(q, 20, 95, 60), _int(fps, 1, 30, 12))
+    ctype, body = await remote.stream(path)
+    return StreamingResponse(body, media_type=ctype, headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/remote/input")
+async def remote_input(request: Request, body: dict = Body(...)):
+    remote.require_enabled()
+    sid = _sid(request)
+    if not remote.is_armed(sid):
+        return JSONResponse({"error": "Contrôles non armés", "armed": False}, status_code=403)
+    events = body.get("events")
+    if not isinstance(events, list) or len(events) > 200:
+        raise RemoteError("events invalide")
+    remote.touch(sid)
+    return await remote.request("POST", "/input", {"events": events})
 
 
 # --- static frontend ---------------------------------------------------------------------

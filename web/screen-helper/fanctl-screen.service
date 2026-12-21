@@ -1,0 +1,10 @@
+[Unit]
+Description=fanctl — vue et contrôle des écrans (lancé par la socket, s'arrête seul quand inutilisé)
+Requires=fanctl-screen.socket
+After=fanctl-screen.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I %h/.local/share/fanctl-screen/fanctl_screen.py
+Restart=no
+NoNewPrivileges=yes

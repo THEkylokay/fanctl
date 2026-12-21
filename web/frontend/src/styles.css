@@ -126,8 +126,9 @@ button { font: inherit; }
 @media (max-width: 480px) {
   .btn-row { display: grid; grid-template-columns: 1fr 1fr; }
   .btn-row .btn { width: 100%; padding: 8px 6px; }
-  .main-tabs { margin-left: 8px; }
-  .mtab { padding: 5px 9px; }
+  .topbar { flex-wrap: wrap; }
+  .main-tabs { margin-left: 0; order: 3; flex: 1 0 100%; }   /* 3 onglets : seconde ligne */
+  .mtab { padding: 5px 9px; flex: 1 1 0; white-space: nowrap; }
 }
 
 .help-text { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.42; }

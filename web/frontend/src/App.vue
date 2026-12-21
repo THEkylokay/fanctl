@@ -4,6 +4,7 @@
     <nav class="main-tabs" v-if="state">
       <button class="mtab" :class="{ active: tab === 'system' }" @click="setTab('system')">🎛️ Système</button>
       <button class="mtab" :class="{ active: tab === 'screens' }" @click="setTab('screens')">🖥️ Écrans</button>
+      <button class="mtab" :class="{ active: tab === 'remote' }" @click="setTab('remote')">🖱️ À distance</button>
     </nav>
     <div class="top-right">
       <span class="sub" v-if="state">{{ footerLine }}</span>
@@ -206,6 +207,9 @@
       </section>
     </div>
 
+    <!-- ============ Tab 3: remote desktop (monté seulement quand l'onglet est ouvert : les flux s'arrêtent sinon) ============ -->
+    <RemoteScreens v-if="tab === 'remote'" @error="(m) => (errorMsg = m)" />
+
     <footer class="pagefoot">fanctl</footer>
   </template>
 </template>
@@ -218,13 +222,14 @@ import PointsTable from './components/PointsTable.vue'
 import DisplayMap from './components/DisplayMap.vue'
 import WindowsTable from './components/WindowsTable.vue'
 import ShutdownCard from './components/ShutdownCard.vue'
+import RemoteScreens from './components/RemoteScreens.vue'
 import { MAX_PROFILES } from './curveMath.js'
 
 const state = ref(null)
 const tab = ref(localStorage.getItem('fanctl.tab') === 'screens' ? 'screens' : 'system')
 function setTab(t) {
   tab.value = t
-  localStorage.setItem('fanctl.tab', t)
+  if (t !== 'remote') localStorage.setItem('fanctl.tab', t)  // la vue distante ne se rouvre jamais toute seule
 }
 const errorMsg = ref('')
 const turboDraft = ref(0)

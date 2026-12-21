@@ -4,6 +4,16 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Remote desktop in the web UI ("🖱️ À distance" tab).** Live view of every monitor, laid out like the real desk
+  (overview) or one at a time at higher quality (Éco / Normal / Fluide), usable from a phone. Optional controls:
+  finger = mouse on the touched monitor (tap = click, long press or two-finger tap = right click, drag = move
+  the pointer, two fingers = scroll, "✋ Glisser" = drag-and-drop), on-demand on-screen keyboard (native phone
+  keyboard through a hidden field) plus a special-keys bar with sticky Ctrl/Alt/Maj/Super. Off by default, three
+  locks: fanctl login → "bureau à distance" switch → controls armed by re-typing the fanctl password (per browser
+  session, disarmed after 15 min idle). Capture and input go through a small host-side service
+  (`web/screen-helper/`, systemd socket-activated, unix socket only — no network port) using GNOME's Mutter
+  ScreenCast/RemoteDesktop D-Bus APIs (no permission dialog, no root, no uinput). API: `GET|PUT /api/remote`,
+  `POST /api/remote/controls`, `GET /api/remote/monitors|stream`, `POST /api/remote/input`.
 - **Clean shutdown from the web UI ("⏻ Arrêt propre").** Stops OBS gracefully (recordings, stream, replay buffer
   and virtual camera are stopped over obs-websocket and awaited, 10 min max, then OBS gets SIGTERM — a plain kill
   corrupts OBS's state), closes Chrome and Brave in parallel (SIGTERM → SIGKILL after 10 s), 10 s cancellable

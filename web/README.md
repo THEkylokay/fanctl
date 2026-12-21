@@ -64,3 +64,10 @@ Carte « ⏻ Arrêt propre » (onglet Système) : stoppe OBS proprement (enregis
 ferme Chrome et Brave, puis éteint le PC. Une extinction unique peut être programmée jusqu'à 5 jours à l'avance.
 Prérequis : serveur WebSocket d'OBS activé + `OBS_WS_PASSWORD` dans `.env`, `pid: host` dans le compose (déjà fait).
 Détails dans le README principal (« Clean shutdown »). Pour tester sans éteindre : `FANCTL_SHUTDOWN_DRY_RUN=1`.
+
+## Bureau à distance (vue + contrôle des écrans)
+
+Onglet « 🖱️ À distance » : les écrans du PC en direct, à leur place physique, avec au besoin souris tactile
+(le doigt = la souris sur l'écran touché) et clavier à la demande. **Désactivé par défaut**, en trois verrous
+(connexion → interrupteur « bureau à distance » → contrôles armés avec le mot de passe fanctl). Nécessite le
+service hôte `screen-helper/` — voir son [README](screen-helper/README.md) (`screen-helper/install.sh`).

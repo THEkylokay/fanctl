@@ -4,6 +4,13 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **"Voile partout" + calibration, master slider (Écrans › Luminosité).** One switch puts every screen under the
+  software veil only (laptop backlight / DDC parked at 100 %), so all screens obey the same law; a per-screen
+  calibration ceiling (30–100 %) brings each panel's 100 % down to the dimmest one's (veil applied = level ×
+  ceiling), so the same % looks alike. Switching off restores the real levels. New "Tous" slider sets every
+  screen at once. `POST /api/screens/veil-all`, `POST /api/screens/ceiling`; config in `~/.config/fanctl/veil.json`.
+  Also fixes a veil left on a screen that is driven by DDC/backlight (invisible to the sliders, darkened it
+  for good): it is lifted.
 - **Remote desktop in the web UI ("🖱️ À distance" tab).** Live view of every monitor, laid out like the real desk
   (overview) or one at a time at higher quality (Éco / Normal / Fluide), usable from a phone. Optional controls:
   finger = mouse on the touched monitor (tap = click, long press or two-finger tap = right click, drag = move

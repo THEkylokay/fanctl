@@ -743,14 +743,40 @@ class FanController:
         return {"key": s.key, "connector": s.connector, "name": s.name, "backend": s.backend,
                 "level": None if s.level is None else round(s.level * 100),
                 "min": round(s.min_level * 100), "primary": s.primary, "builtin": s.builtin,
-                "note": s.note}
+                "note": s.note, "ceiling": round(s.ceiling * 100), "hw": s.hw_backend != "none"}
 
     async def screens_view(self, refresh: bool = False) -> dict:
         try:
             screens = await self._screens_refresh(refresh)
         except Exception as exc:
             raise ControlError("écrans injoignables : %s" % exc) from exc
-        return {"screens": [self._screen_json(s) for s in sorted(screens, key=lambda s: (s.x, s.y))]}
+        return {"screens": [self._screen_json(s) for s in sorted(screens, key=lambda s: (s.x, s.y))],
+                "veil_all": display.veil_all_enabled() and any(s.backend == "dim" for s in screens),
+                "veil_ok": display.veil_available()}
+
+    async def set_veil_all(self, enabled: bool) -> dict:
+        """"Voile partout" : tous les écrans pilotés par le seul voile logiciel (voir display.py)."""
+        async with self._screens_lock:
+            def work():
+                screens = display.discover(refresh=True)
+                display.set_veil_all(enabled, screens)
+                self._screens_sig = None          # la surveillance recalcule tout au prochain passage
+            try:
+                await asyncio.to_thread(work)
+            except Exception as exc:
+                raise ControlError("voile : %s" % exc) from exc
+        return await self.screens_view(refresh=True)
+
+    async def set_screen_ceiling(self, key: str, pct: float) -> int:
+        screen = next((s for s in self._screens if s.key == key), None)
+        if screen is None:
+            raise ControlError("écran introuvable (débranché ?)")
+        async with self._screen_locks.setdefault(key, asyncio.Lock()):
+            try:
+                await asyncio.to_thread(display.set_ceiling, screen, pct / 100.0)
+            except Exception as exc:
+                raise ControlError("%s : %s" % (screen.name, exc)) from exc
+        return round(screen.ceiling * 100)
 
     # -- window placement (GNOME extension fanctl-windows) ----------------------
 

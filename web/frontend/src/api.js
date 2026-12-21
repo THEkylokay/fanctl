@@ -64,6 +64,8 @@ export const api = {
   captureWindow: (id) => request('POST', '/api/windows/capture', { id }),
   applyWindows: (id) => request('POST', '/api/windows/apply', id ? { id } : {}),
   setWindowOptions: (o) => request('PUT', '/api/windows/options', o),
+  setVeilAll: (enabled) => request('POST', '/api/screens/veil-all', { enabled }),
+  setScreenCeiling: (key, pct) => request('POST', '/api/screens/ceiling', { key, pct }),
   setScreenBrightness: (key, pct) => request('POST', '/api/screens/brightness', { key, pct }),
   setBrightness: (pct) => request('POST', '/api/brightness', { pct }),
   shutdownStart: (force = false) => request('POST', '/api/shutdown/start', { force }),

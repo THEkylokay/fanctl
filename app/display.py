@@ -23,6 +23,12 @@ The same module runs in the desktop app (host session) and in the fanctl-web con
 reaching the user's session bus through `setpriv`), which is why the D-Bus calls go through the
 `gdbus` command-line client instead of PyGObject.
 
+"Veil everywhere" mode (veil.json, `all`): every screen is driven by the software veil only, the real
+backlight / DDC level of the screens that have one being parked at 100 %. All screens then obey the same
+law, so the same percentage looks alike, except for the panels' own maximum luminance: each screen has a
+`ceiling` (calibration, 30..100 %) so its 100 % can be brought down to the dimmest panel's. The veil actually
+applied is level x ceiling.
+
 Everything here is blocking (subprocess calls): call it from a worker thread.
 """
 
@@ -44,6 +50,7 @@ except Exception:  # pragma: no cover - environment without PyGObject
     Gio = GLib = None
 
 DIM_MIN = 0.10       # the extension refuses to go darker than 10 %
+CEIL_MIN = 0.30      # calibration ceiling floor: a screen is never capped below 30 % of its own maximum
 LAPTOP_MIN = 0.01    # 0 would switch the backlight off entirely
 DDC_TIMEOUT = 25     # a DDC read/write can take several seconds on slow monitors
 DETECT_TIMEOUT = 90  # `ddcutil detect` probes every bus
@@ -66,11 +73,15 @@ class Screen:
     level: Optional[float] = None    # 0.0 .. 1.0, None when unknown
     note: str = ""
     key: str = ""                    # stable identity: "vendor|product|serial" (EDID)
+    hw_backend: str = "none"         # what could drive it for real (backlight | ddc | none), veil aside
+    ceiling: float = 1.0             # calibration: veil applied = level x ceiling (veil screens only)
     _edid_key: tuple = field(default=(), repr=False)
 
     @property
     def min_level(self):
-        return DIM_MIN if self.backend == "dim" else (LAPTOP_MIN if self.backend == "backlight" else 0.0)
+        if self.backend == "dim":
+            return min(1.0, DIM_MIN / max(CEIL_MIN, self.ceiling))
+        return LAPTOP_MIN if self.backend == "backlight" else 0.0
 
     def as_dict(self):
         d = {k: v for k, v in self.__dict__.items() if not k.startswith("_")}
@@ -335,6 +346,47 @@ def dim_get(x, y):
     return None
 
 
+def dim_map():
+    """{(x, y): applied veil level} of every screen the extension knows, in one call."""
+    try:
+        return {(m["x"], m["y"]): float(m["level"]) for m in _dim_list()}
+    except Exception:
+        return {}
+
+
+# -- veil mode + calibration (veil.json: {"all": bool, "ceilings": {key: 0.3..1}, "hw_backup": {key: 0..1}}) --
+
+VEIL_PATH = os.path.join(settings.CONFIG_DIR, "veil.json")
+
+
+def _veil_cfg():
+    try:
+        with open(VEIL_PATH) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    ceil = d.get("ceilings") if isinstance(d.get("ceilings"), dict) else {}
+    back = d.get("hw_backup") if isinstance(d.get("hw_backup"), dict) else {}
+    return {"all": bool(d.get("all")),
+            "ceilings": {k: max(CEIL_MIN, min(1.0, float(v))) for k, v in ceil.items() if isinstance(v, (int, float))},
+            "hw_backup": {k: max(0.0, min(1.0, float(v))) for k, v in back.items() if isinstance(v, (int, float))}}
+
+
+def _veil_cfg_save(cfg):
+    try:
+        os.makedirs(settings.CONFIG_DIR, exist_ok=True)
+        tmp = VEIL_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(cfg, f, indent=2)
+        os.replace(tmp, VEIL_PATH)
+    except OSError:
+        pass
+
+
+def veil_all_enabled():
+    return _veil_cfg()["all"]
+
+
 def dim_set(x, y, level):
     _gdbus(_DIM[0], _DIM[1], "org.fanctl.Dim.SetLevel", int(x), int(y),
            "%.4f" % max(DIM_MIN, min(1.0, level)))
@@ -368,26 +420,45 @@ def discover(with_ddc=True, force=False, refresh=False):
             _ddc["found"], _ddc["sig"], _ddc["max"] = ddc_detect(), sig, {}
             _ddc_levels.clear()
         veil = dim_ensure_enabled()
+        cfg = _veil_cfg()
+        all_veil = cfg["all"] and veil
+        applied = dim_map() if veil else {}
         for s in screens:
+            s.ceiling = cfg["ceilings"].get(s.key, 1.0)
+            hw_level = None
             if s.builtin:
-                s.backend, s.level = "backlight", backlight_get(s.connector)
-                if s.level is None:
-                    s.backend, s.note = "none", "Mutter exposes no backlight for it"
+                hw_level = backlight_get(s.connector)
+                if hw_level is not None:
+                    s.hw_backend = "backlight"
+            else:
+                match = _match_ddc(s, _ddc["found"]) if with_ddc else None
+                if match:
+                    bus = match["bus"]
+                    if not all_veil and (refresh or bus not in _ddc_levels):   # slow: not needed in veil mode
+                        cur = ddc_get(bus)
+                        if cur:
+                            _ddc["max"][bus] = cur[1] or 100
+                            _ddc_levels[bus] = cur[0] / (cur[1] or 100)
+                    if all_veil or bus in _ddc_levels:
+                        s.hw_backend, s.ddc_bus, hw_level = "ddc", bus, _ddc_levels.get(bus)
+            if not all_veil and s.hw_backend != "none" and hw_level is not None:
+                s.backend, s.level = s.hw_backend, hw_level
+                # A veil left behind on a screen the UI now drives by its real backlight would darken it
+                # for good and be invisible to every slider: lift it.
+                eff = applied.get((s.x, s.y))
+                if veil and eff is not None and eff < 0.999:
+                    try:
+                        dim_set(s.x, s.y, 1.0)
+                    except Exception:
+                        pass
                 continue
-            match = _match_ddc(s, _ddc["found"]) if with_ddc else None
-            if match:
-                bus = match["bus"]
-                if refresh or bus not in _ddc_levels:
-                    cur = ddc_get(bus)
-                    if cur:
-                        _ddc["max"][bus] = cur[1] or 100
-                        _ddc_levels[bus] = cur[0] / (cur[1] or 100)
-                if bus in _ddc_levels:
-                    s.backend, s.ddc_bus, s.level = "ddc", bus, _ddc_levels[bus]
-                    continue
             if veil:
-                s.backend, s.level = "dim", dim_get(s.x, s.y)
+                s.backend = "dim"
+                eff = applied.get((s.x, s.y))
+                s.level = None if eff is None else min(1.0, eff / s.ceiling)
                 s.note = "software veil: darkens the picture, backlight unchanged"
+            elif s.builtin:
+                s.note = "Mutter exposes no backlight for it"
             else:
                 s.note = "no DDC/CI; enable the fanctl-dim GNOME extension (log out and in once)"
         return screens
@@ -407,12 +478,74 @@ def set_level(screen, level, remember=True):
             ddc_set(screen.ddc_bus, level, _ddc["max"].get(screen.ddc_bus, 100))
             _ddc_levels[screen.ddc_bus] = level
         elif screen.backend == "dim":
-            dim_set(screen.x, screen.y, level)
+            dim_set(screen.x, screen.y, level * screen.ceiling)
         else:
             raise RuntimeError(screen.note or "this screen cannot be dimmed")
     screen.level = level
     if remember and screen.key:
         _remember(screen.key, level)
+
+
+def _hw_set(s, level):
+    """Drive the real backlight / DDC level of a screen, ignoring the veil."""
+    if s.hw_backend == "backlight":
+        backlight_set(s.connector, level)
+    elif s.hw_backend == "ddc" and s.ddc_bus is not None:
+        ddc_set(s.ddc_bus, level, _ddc["max"].get(s.ddc_bus, 100))
+        _ddc_levels[s.ddc_bus] = level
+
+
+def set_ceiling(screen, ceiling):
+    """Calibration: bring this screen's 100 % down to `ceiling` of its own maximum, then re-apply its level."""
+    ceiling = max(CEIL_MIN, min(1.0, float(ceiling)))
+    with _lock:
+        cfg = _veil_cfg()
+        cfg["ceilings"][screen.key] = ceiling
+        _veil_cfg_save(cfg)
+        screen.ceiling = ceiling
+        if screen.backend == "dim" and screen.level is not None:
+            set_level(screen, max(screen.min_level, screen.level))
+
+
+def set_veil_all(enabled, screens):
+    """Switch "veil everywhere" on or off for `screens` (from discover()). On: each screen's current level
+    becomes its veil level and its real backlight / DDC is parked at 100 %. Off: real levels are put back,
+    the veil is lifted from the screens that have a real control. Raises RuntimeError without the extension."""
+    with _lock:
+        if enabled and not dim_available():
+            raise RuntimeError("the software veil (fanctl-dim GNOME extension) is not running")
+        cfg = _veil_cfg()
+        saved = saved_levels()
+        if enabled and not cfg["all"]:
+            cfg["all"] = True
+            cfg["hw_backup"] = {s.key: s.level for s in screens
+                                if s.hw_backend != "none" and s.backend in ("backlight", "ddc") and s.level is not None}
+            _veil_cfg_save(cfg)
+            for s in screens:
+                if s.hw_backend == "none":
+                    continue
+                start = s.level if s.key in cfg["hw_backup"] else saved.get(s.key, 1.0)
+                s.backend = "dim"      # veil first, then the backlight up: no flash of full brightness
+                s.level = max(DIM_MIN / max(CEIL_MIN, s.ceiling), min(1.0, start if start is not None else 1.0))
+                set_level(s, s.level)
+                _hw_set(s, 1.0)
+        elif not enabled and cfg["all"]:
+            cfg["all"] = False
+            backup = cfg["hw_backup"]
+            cfg["hw_backup"] = {}
+            _veil_cfg_save(cfg)
+            for s in screens:
+                if s.hw_backend == "none":
+                    continue
+                lv = backup.get(s.key, 1.0)
+                _hw_set(s, max(LAPTOP_MIN if s.hw_backend == "backlight" else 0.0, lv))
+                try:
+                    dim_set(s.x, s.y, 1.0)
+                except Exception:
+                    pass
+                s.backend, s.level = s.hw_backend, lv
+                _remember(s.key, lv)
+    _flush_pending()
 
 
 # -- remembered levels (settings.json: screen_levels {key: 0..1}) ------------

@@ -229,3 +229,7 @@ footer.pagefoot { text-align: center; color: var(--muted); font-size: 11px; marg
 .shut-sched { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
 .shut-sched input[type="datetime-local"] { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
 .shut-sched .muted { color: var(--muted); }
+
+.srow-label { min-width: 58px; font-size: 13px; color: var(--muted); }
+.calib { margin-top: 10px; }
+.calib summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 6px; }

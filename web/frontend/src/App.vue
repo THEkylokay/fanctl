@@ -187,6 +187,30 @@
       <section class="card">
         <h2>Luminosité</h2>
         <p class="status-line" v-if="!screenList.length">Recherche des écrans…</p>
+        <div class="slider-row" v-if="screenList.length > 1" style="margin-bottom:6px;">
+          <span class="srow-label">Tous</span>
+          <input type="range" min="10" max="100" v-model.number="masterDraft" @change="commitMaster" />
+          <span class="slider-readout">{{ masterDraft }}%</span>
+        </div>
+        <div class="btn-row" v-if="screenList.length && veilOk">
+          <button class="btn" :class="{ active: veilAll }" :disabled="veilBusy" @click="toggleVeilAll"
+                  title="Tous les écrans réglés par le voile logiciel, avec la même loi : un même % donne la même luminosité">
+            🕶️ Voile partout (égaliser)
+          </button>
+        </div>
+        <details v-if="veilAll" class="calib">
+          <summary>Calibrage des écrans</summary>
+          <p class="help-text">
+            Le voile ne fait que baisser : un écran plus puissant qu'un autre reste plus lumineux à % égal.
+            Mets tous les écrans à 100 %, affiche du blanc partout, puis baisse le plafond des écrans plus
+            lumineux que le plus faible jusqu'à ce qu'ils paraissent pareils. Ensuite 50 % = 50 % partout.
+          </p>
+          <div v-for="s in screenList" :key="s.key + 'c'" class="slider-row">
+            <span class="srow-label">{{ s.connector }}</span>
+            <input type="range" min="30" max="100" v-model.number="s.ceilDraft" @change="commitCeiling(s)" />
+            <span class="slider-readout">{{ s.ceilDraft }}%</span>
+          </div>
+        </details>
         <div v-for="s in screenList" :key="s.key" class="screen-bright">
           <div class="sensor-row">
             <span>{{ s.name }} <span class="screen-conn">{{ s.connector }}</span></span>
@@ -451,10 +475,52 @@ async function refreshScreens(refresh = false) {
     screenList.value = v.screens.map((s) => {
       const o = old.get(s.key)
       const hold = o && (o.dragging || Date.now() < (o.holdUntil || 0) || sending.has(s.key))
-      return { ...s, draft: hold ? o.draft : s.level, dragging: hold ? o.dragging : false, holdUntil: o?.holdUntil || 0 }
+      return { ...s, draft: hold ? o.draft : s.level, dragging: hold ? o.dragging : false, holdUntil: o?.holdUntil || 0,
+               ceilDraft: o && Date.now() < (o.ceilHold || 0) ? o.ceilDraft : s.ceiling, ceilHold: o?.ceilHold || 0 }
     })
+    veilAll.value = !!v.veil_all
+    veilOk.value = !!v.veil_ok
   } catch {
     /* the list stays as it was; a failed poll isn't worth a banner */
+  }
+}
+
+const veilAll = ref(false)
+const veilOk = ref(false)
+const veilBusy = ref(false)
+const masterDraft = ref(50)
+async function toggleVeilAll() {
+  const on = !veilAll.value
+  const msg = on
+    ? "Passer tous les écrans en « voile » ?\nLe rétroéclairage réel (portable, DDC) sera remis à 100 % et seul le voile réglera la luminosité (noirs un peu moins profonds)."
+    : "Revenir au réglage matériel d'origine (rétroéclairage) ?"
+  if (!window.confirm(msg)) return
+  veilBusy.value = true
+  try {
+    const v = await api.setVeilAll(on)
+    veilAll.value = !!v.veil_all
+    await refreshScreens(true)
+  } catch (e) {
+    errorMsg.value = e.message || String(e)
+  } finally {
+    veilBusy.value = false
+  }
+}
+async function commitCeiling(s) {
+  s.ceilHold = Date.now() + 4000
+  try {
+    const r = await api.setScreenCeiling(s.key, s.ceilDraft)
+    s.ceiling = r.pct
+    await refreshScreens()
+  } catch (e) {
+    errorMsg.value = e.message || String(e)
+  }
+}
+function commitMaster() {
+  for (const s of screenList.value) {
+    if (s.backend === 'none') continue
+    s.draft = Math.max(s.min, masterDraft.value)
+    commitScreen(s)
   }
 }
 

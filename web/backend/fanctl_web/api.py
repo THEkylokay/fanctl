@@ -271,6 +271,24 @@ async def set_screen_brightness(body: dict = Body(...)):
     return {"key": key, "pct": await control.set_screen_level(key, float(pct))}
 
 
+@app.post("/api/screens/veil-all")
+async def set_screens_veil_all(body: dict = Body(...)):
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ControlError("enabled must be true or false")
+    return await control.set_veil_all(enabled)
+
+
+@app.post("/api/screens/ceiling")
+async def set_screen_ceiling(body: dict = Body(...)):
+    key, pct = body.get("key"), body.get("pct")
+    if not isinstance(key, str) or not key:
+        raise ControlError("key must be a screen key")
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not 30 <= pct <= 100:
+        raise ControlError("pct must be a number 30-100")
+    return {"key": key, "pct": await control.set_screen_ceiling(key, float(pct))}
+
+
 @app.get("/api/windows")
 async def get_windows():
     return await control.windows_call(windows.state)

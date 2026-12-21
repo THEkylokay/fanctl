@@ -70,7 +70,9 @@
                @pointerdown="onDown($event, m)" @pointermove="onMove($event, m)" @pointerup="onUp($event, m)"
                @pointercancel="onCancel($event)" @contextmenu.prevent @error="streamFailed(m.id)" />
           <span class="rm-label">{{ m.id }}</span>
-          <button v-if="view === 'all'" class="rm-zoom" title="Agrandir cet écran" @click.stop="view = m.id">🔍</button>
+          <!-- bouton discret : focus sur cet écran / retour à la vue d'ensemble -->
+          <button v-if="view === 'all'" class="rm-zoom" title="Focus sur cet écran" @click.stop="view = m.id">🔍</button>
+          <button v-else class="rm-zoom" title="Revenir à tous les écrans" @click.stop="view = 'all'">🗺️</button>
         </div>
       </div>
 
@@ -466,6 +468,7 @@ onBeforeUnmount(() => {
 .rm-mon img { width: 100%; height: 100%; display: block; object-fit: fill; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .rm-stage.armed .rm-mon img { touch-action: none; cursor: crosshair; }
 .rm-label { position: absolute; left: 4px; top: 3px; font-size: 10.5px; color: #fff; background: rgba(0, 0, 0, .55); padding: 1px 5px; border-radius: 4px; pointer-events: none; }
-.rm-zoom { position: absolute; right: 4px; top: 3px; border: 0; background: rgba(0, 0, 0, .55); color: #fff; border-radius: 4px; font-size: 12px; padding: 1px 5px; cursor: pointer; }
+.rm-zoom { position: absolute; right: 4px; top: 4px; min-width: 30px; height: 30px; border: 0; background: rgba(0, 0, 0, .45); color: #fff; border-radius: 6px; font-size: 14px; padding: 0 6px; cursor: pointer; opacity: .55; touch-action: manipulation; }
+.rm-zoom:hover, .rm-zoom:active { opacity: 1; }
 .rm-kbd { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; font-size: 16px; border: 0; padding: 0; resize: none; }
 </style>

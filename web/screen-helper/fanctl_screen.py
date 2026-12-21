@@ -86,6 +86,10 @@ def keysym_of(sym) -> int | None:
     return None
 
 
+class ScreenUnavailable(Exception):
+    pass
+
+
 class Monitor:
     def __init__(self, connector: str, name: str, x: int, y: int, w: int, h: int, primary: bool, rotation: int):
         self.id, self.name, self.x, self.y, self.w, self.h = connector, name, x, y, w, h
@@ -266,13 +270,40 @@ class Backend:
         out.sort(key=lambda m: (m.x, m.y))
         return out
 
+    def _create_rd_session(self) -> str:
+        """Mutter refuse toute capture tant que l'écran est en veille/verrouillé (« Session creation inhibited »),
+        ce qui est justement le cas quand on est loin du PC. Si c'est juste la veille (écran éteint, pas de mot
+        de passe demandé), on la lève comme le ferait un coup de souris ; un vrai verrouillage reste infranchissable."""
+        def create():
+            return self._call(RD, "/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession").unpack()[0]
+        try:
+            return create()
+        except GLib.Error as exc:
+            if "inhibited" not in str(exc):
+                raise
+        log.info("capture refusée (écran en veille ou verrouillé) : réveil de l'écran")
+        try:
+            self.bus.call_sync("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver",
+                               "SetActive", GLib.Variant("(b)", (False,)), None, Gio.DBusCallFlags.NONE, 3000, None)
+        except GLib.Error as exc:
+            log.warning("réveil impossible : %s", exc)
+        for _ in range(8):
+            time.sleep(0.5)
+            try:
+                return create()
+            except GLib.Error as exc:
+                if "inhibited" not in str(exc):
+                    raise
+        raise ScreenUnavailable("L'écran du PC est verrouillé (ou ne se réveille pas) : déverrouille-le sur place, "
+                                "puis réessaie.")
+
     def ensure_session(self) -> None:
         with self.lock:
             self.last_use = time.time()
             if self.rd_path:
                 return
             layout = self.read_layout()
-            rd_path = self._call(RD, "/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession").unpack()[0]
+            rd_path = self._create_rd_session()
             sid = self.bus.call_sync(RD, rd_path, "org.freedesktop.DBus.Properties", "Get",
                                      GLib.Variant("(ss)", (RD + ".Session", "SessionId")), None,
                                      Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
@@ -480,6 +511,8 @@ class Handler(BaseHTTPRequestHandler):
             raise
         except KeyError as exc:
             self._json({"error": "écran inconnu : %s" % exc}, 404)
+        except ScreenUnavailable as exc:
+            self._json({"error": str(exc)}, 503)
         except Exception as exc:
             log.exception("GET %s", path)
             self._json({"error": str(exc)}, 500)
@@ -501,6 +534,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
         except (ValueError, KeyError, TypeError) as exc:
             self._json({"error": "requête invalide : %s" % exc}, 400)
+        except ScreenUnavailable as exc:
+            self._json({"error": str(exc)}, 503)
         except Exception as exc:
             log.exception("POST %s", path)
             backend.close_session()            # la session est peut-être morte : la prochaine requête en recrée une

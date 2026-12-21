@@ -4,6 +4,12 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Remote desktop: on-screen full AZERTY keyboard instead of the phone keyboard.** All keys (Échap, F1–F12, arrows,
+  Début/Fin/Pg, Ctrl/Alt/AltGr/⊞, sticky modifiers, Verr. Maj, key repeat). Portrait (fullscreen or not): whole
+  keyboard under the screens. Landscape fullscreen: split in two halves left and right; keys over the picture are
+  translucent, keys on the black margin (or the page) are opaque. The screens keep their real aspect ratio
+  everywhere (letterboxed in fullscreen, never stretched); fullscreen now covers screens + keyboard, with a small
+  floating bar (keyboard, drag, exit). CSS fullscreen fallback where the Fullscreen API is missing (iOS).
 - **Brightness equalizer (Écrans tab).** Enter each screen's lux at 100 % (lux meter, same distance, white
   screen); a "Niveau" slider picks a common light output (100 % = as bright as the weakest screen can get) and
   fanctl computes each screen's setting (real backlight/DDC: linear; software veil: gamma 2.2, or fitted from an

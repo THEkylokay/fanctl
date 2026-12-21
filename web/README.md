@@ -68,6 +68,6 @@ Détails dans le README principal (« Clean shutdown »). Pour tester sans étei
 ## Bureau à distance (vue + contrôle des écrans)
 
 Onglet « 🖱️ À distance » : les écrans du PC en direct, à leur place physique, avec au besoin souris tactile
-(le doigt = la souris sur l'écran touché) et clavier à la demande. **Désactivé par défaut**, en trois verrous
+(le doigt = la souris sur l'écran touché) et clavier AZERTY complet à l'écran, à la demande (sous l'écran en portrait ; en plein écran paysage, coupé en deux de part et d'autre, touches translucides sur l'image, opaques sur le noir). Les écrans ne sont jamais déformés (barres noires si besoin). **Désactivé par défaut**, en trois verrous
 (connexion → interrupteur « bureau à distance » → contrôles armés avec le mot de passe fanctl). Nécessite le
 service hôte `screen-helper/` — voir son [README](screen-helper/README.md) (`screen-helper/install.sh`).

@@ -239,6 +239,10 @@
         </div>
       </section>
 
+      <ScreenEqualizer :profile-name="selectedProfile ? selectedProfile.name : ''"
+                       @applied="refreshScreens(true)" @error="(m) => (errorMsg = m)"
+                       @save-profile="(lv) => selectedProfile && applyState(() => api.updateProfile(selectedProfile.id, { screen_levels: lv }))" />
+
       <section class="card win-card">
         <WindowsTable v-if="tab === 'screens'" :screens="screenList" @error="(m) => (errorMsg = m)" />
       </section>
@@ -257,6 +261,7 @@ import { api, watchState } from './api.js'
 import CurveEditor from './components/CurveEditor.vue'
 import PointsTable from './components/PointsTable.vue'
 import DisplayMap from './components/DisplayMap.vue'
+import ScreenEqualizer from './components/ScreenEqualizer.vue'
 import WindowsTable from './components/WindowsTable.vue'
 import ShutdownCard from './components/ShutdownCard.vue'
 import RemoteScreens from './components/RemoteScreens.vue'

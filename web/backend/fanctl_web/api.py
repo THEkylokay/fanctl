@@ -271,6 +271,40 @@ async def set_screen_brightness(body: dict = Body(...)):
     return {"key": key, "pct": await control.set_screen_level(key, float(pct))}
 
 
+@app.get("/api/screens/equalizer")
+async def get_equalizer():
+    return await control.equalizer_view()
+
+
+@app.put("/api/screens/equalizer")
+async def put_equalizer(body: dict = Body(...)):
+    key = body.get("key")
+    if not isinstance(key, str) or not key:
+        raise ControlError("key must be a screen key")
+
+    def num(name):
+        v = body.get(name)
+        if v is None or v == "":
+            return None
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or v > 1_000_000:
+            raise ControlError("%s must be a positive number" % name)
+        return float(v)
+    return await control.equalizer_save(key, num("lux_max"), num("mid_pct"), num("mid_lux"))
+
+
+@app.post("/api/screens/equalize")
+async def post_equalize(body: dict = Body(...)):
+    pct, lux, apply = body.get("pct"), body.get("lux"), body.get("apply", False)
+    for name, v, hi in (("pct", pct, 100), ("lux", lux, 1_000_000)):
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= hi):
+            raise ControlError("%s must be a number 0-%s" % (name, hi))
+    if pct is None and lux is None:
+        raise ControlError("pct or lux required")
+    if not isinstance(apply, bool):
+        raise ControlError("apply must be true or false")
+    return await control.equalize(None if pct is None else float(pct), None if lux is None else float(lux), apply)
+
+
 @app.post("/api/screens/veil-all")
 async def set_screens_veil_all(body: dict = Body(...)):
     enabled = body.get("enabled")

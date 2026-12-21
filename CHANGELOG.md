@@ -4,6 +4,12 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Brightness equalizer (Écrans tab).** Enter each screen's lux at 100 % (lux meter, same distance, white
+  screen); a "Niveau" slider picks a common light output (100 % = as bright as the weakest screen can get) and
+  fanctl computes each screen's setting (real backlight/DDC: linear; software veil: gamma 2.2, or fitted from an
+  optional 2nd measure). Nothing changes until "Appliquer"; "Dans le profil" stores the levels in the selected
+  profile (e.g. a "night perf" profile that keeps performance but dims every screen equally).
+  `GET/PUT /api/screens/equalizer`, `POST /api/screens/equalize {pct, apply}`; measures in `~/.config/fanctl/lux.json`.
 - **"Voile partout" + calibration, master slider (Écrans › Luminosité).** One switch puts every screen under the
   software veil only (laptop backlight / DDC parked at 100 %), so all screens obey the same law; a per-screen
   calibration ceiling (30–100 %) brings each panel's 100 % down to the dimmest one's (veil applied = level ×

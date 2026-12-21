@@ -548,6 +548,92 @@ def set_veil_all(enabled, screens):
     _flush_pending()
 
 
+# -- equalizer: same real light output on every screen -----------------------------------------------
+#
+# Measured once with a lux meter at 100 % (lux.json: {key: {"max": lux, "mid_pct": %, "mid_lux": lux}}).
+# Light output is modelled as  lux(level) = max x level^gamma.  gamma is 1 for a real backlight (laptop,
+# DDC) and 2.2 for the software veil (it blends black in the encoded sRGB space, so the light falls like a
+# display gamma); when an optional second measurement (mid_pct / mid_lux) exists, gamma is fitted from it.
+# For a common target T, each screen is set to (T / max)^(1/gamma), within what the screen can do.
+
+LUX_PATH = os.path.join(settings.CONFIG_DIR, "lux.json")
+GAMMA_DEFAULT = {"backlight": 1.0, "ddc": 1.0, "dim": 2.2}
+
+
+def lux_cfg():
+    try:
+        with open(LUX_PATH) as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raw = {}
+    out = {}
+    for k, v in (raw.items() if isinstance(raw, dict) else []):
+        if isinstance(v, dict) and isinstance(v.get("max"), (int, float)) and v["max"] > 0:
+            e = {"max": float(v["max"])}
+            mp, ml = v.get("mid_pct"), v.get("mid_lux")
+            if isinstance(mp, (int, float)) and isinstance(ml, (int, float)) and 0 < mp < 100 and 0 < ml < e["max"]:
+                e["mid_pct"], e["mid_lux"] = float(mp), float(ml)
+            out[k] = e
+    return out
+
+
+def lux_save(key, lux_max, mid_pct=None, mid_lux=None):
+    """Store (or, with lux_max None, forget) the measurements of one screen."""
+    with _lock:
+        cfg = lux_cfg()
+        if lux_max is None:
+            cfg.pop(key, None)
+        else:
+            if not lux_max > 0:
+                raise ValueError("lux must be positive")
+            e = {"max": float(lux_max)}
+            if mid_pct and mid_lux:
+                if not (0 < mid_pct < 100 and 0 < mid_lux < lux_max):
+                    raise ValueError("the second measure must be below the maximum (0 < % < 100, lux < max)")
+                e["mid_pct"], e["mid_lux"] = float(mid_pct), float(mid_lux)
+            cfg[key] = e
+        os.makedirs(settings.CONFIG_DIR, exist_ok=True)
+        tmp = LUX_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(cfg, f, indent=2)
+        os.replace(tmp, LUX_PATH)
+
+
+def screen_gamma(screen, entry):
+    import math
+    if entry and "mid_pct" in entry:
+        return max(0.3, min(4.0, math.log(entry["mid_lux"] / entry["max"]) / math.log(entry["mid_pct"] / 100.0)))
+    return GAMMA_DEFAULT.get(screen.backend, 1.0)
+
+
+def equalize(screens, pct=None, lux=None):
+    """Levels that give every measured, adjustable screen the same light output.
+
+    The target is `lux`, or `pct` % of the weakest screen's maximum (so 100 % = everyone as bright as the
+    weakest can get). Returns {"ref_lux", "target_lux", "levels": {key: {"level": 0..1 rounded to 1 %,
+    "lux": expected, "gamma", "clamped": None|"min"|"max"}}, "skipped": [keys without measure]}."""
+    cfg = lux_cfg()
+    rows = [(s, cfg[s.key]) for s in screens if s.backend != "none" and s.key in cfg]
+    skipped = [s.key for s in screens if s.backend != "none" and s.key not in cfg]
+    if not rows:
+        return {"ref_lux": None, "target_lux": None, "levels": {}, "skipped": skipped}
+    ref = min(e["max"] for _s, e in rows)
+    target = float(lux) if lux is not None else ref * max(0.0, min(100.0, float(pct))) / 100.0
+    levels = {}
+    for s, e in rows:
+        g = screen_gamma(s, e)
+        x = (target / e["max"]) ** (1.0 / g) if target > 0 else 0.0
+        clamped = None
+        lo = s.min_level
+        if x > 1.0:
+            x, clamped = 1.0, "max"
+        x = round(x * 100) / 100.0
+        if x < lo:
+            x, clamped = lo, "min"
+        levels[s.key] = {"level": round(x, 2), "lux": round(e["max"] * x ** g, 1), "gamma": round(g, 2), "clamped": clamped}
+    return {"ref_lux": round(ref, 1), "target_lux": round(target, 1), "levels": levels, "skipped": skipped}
+
+
 # -- remembered levels (settings.json: screen_levels {key: 0..1}) ------------
 
 _pending = {}

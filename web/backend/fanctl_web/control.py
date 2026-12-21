@@ -754,6 +754,45 @@ class FanController:
                 "veil_all": display.veil_all_enabled() and any(s.backend == "dim" for s in screens),
                 "veil_ok": display.veil_available()}
 
+    # -- equalizer (display.equalize): same real light output on every measured screen ------------
+
+    async def equalizer_view(self) -> dict:
+        try:
+            screens = await self._screens_refresh()
+        except Exception as exc:
+            raise ControlError("écrans injoignables : %s" % exc) from exc
+        cfg = display.lux_cfg()
+        rows = []
+        for s in sorted(screens, key=lambda s: (s.x, s.y)):
+            e = cfg.get(s.key) or {}
+            rows.append({"key": s.key, "connector": s.connector, "name": s.name, "backend": s.backend,
+                         "lux_max": e.get("max"), "mid_pct": e.get("mid_pct"), "mid_lux": e.get("mid_lux"),
+                         "gamma": round(display.screen_gamma(s, e), 2) if e else None})
+        return {"screens": rows}
+
+    async def equalizer_save(self, key: str, lux_max, mid_pct, mid_lux) -> dict:
+        try:
+            await asyncio.to_thread(display.lux_save, key, lux_max, mid_pct, mid_lux)
+        except ValueError as exc:
+            raise ControlError(str(exc)) from exc
+        return await self.equalizer_view()
+
+    async def equalize(self, pct, lux, apply: bool) -> dict:
+        """Compute (and with `apply`, set) the per-screen levels that equalize the light output."""
+        screens = await self._screens_refresh()
+        res = await asyncio.to_thread(display.equalize, screens, pct, lux)
+        by_key = {s.key: s for s in screens}
+        out = {}
+        for key, r in res["levels"].items():
+            s = by_key[key]
+            out[key] = {"connector": s.connector, "name": s.name, "pct": round(r["level"] * 100), "lux": r["lux"],
+                        "gamma": r["gamma"], "clamped": r["clamped"]}
+        if apply:
+            for key, r in out.items():
+                await self.set_screen_level(key, float(r["pct"]))
+        return {"ref_lux": res["ref_lux"], "target_lux": res["target_lux"], "levels": out,
+                "skipped": [{"key": k, "name": by_key[k].name} for k in res["skipped"]], "applied": apply}
+
     async def set_veil_all(self, enabled: bool) -> dict:
         """"Voile partout" : tous les écrans pilotés par le seul voile logiciel (voir display.py)."""
         async with self._screens_lock:

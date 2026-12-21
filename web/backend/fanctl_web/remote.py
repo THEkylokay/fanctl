@@ -139,6 +139,22 @@ class RemoteScreen:
             raise RemoteError(obj.get("error") or "erreur du service hôte (%d)" % status, 502 if status >= 500 else status)
         return obj
 
+    async def frame(self, path: str):
+        """Une image JPEG (mode « tirer ») : renvoie (statut, numéro de séquence, octets ou None)."""
+        reader, writer, status, headers = await self._open("GET", path)
+        try:
+            length = int(headers.get("content-length", "0"))
+            data = await asyncio.wait_for(reader.readexactly(length), 20) if length else b""
+        finally:
+            writer.close()
+        if status >= 400:
+            try:
+                msg = json.loads(data).get("error") if data else None
+            except ValueError:
+                msg = None
+            raise RemoteError(msg or "flux indisponible", 502 if status >= 500 else status)
+        return status, headers.get("x-seq", "0"), data or None
+
     async def stream(self, path: str):
         """Ouvre un flux vidéo ; renvoie (content_type, générateur d'octets). Les erreurs HTTP arrivent AVANT le flux."""
         reader, writer, status, headers = await self._open("GET", path)

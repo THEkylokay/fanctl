@@ -4,6 +4,19 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Remote desktop: much lower latency, held modifiers, mouse panel, resizable keys.**
+  Video now runs in "pull" mode (`GET /api/remote/frame`): one request = the latest frame, asked again as soon as
+  it has arrived, so nothing piles up in network buffers (the old endless MJPEG stream drifted behind on Wi-Fi);
+  presets use smaller/lighter frames (a desktop JPEG weighs 100–300 KB) and the helper no longer sleeps between
+  frames. Ctrl (left and right), ⊞, Alt are now real held keys on the PC: they stay down 3 s after the last key
+  you tap (each tap on any on-screen key resets the delay of all of them, so Alt → Ctrl accumulate, Alt+Tab+Tab
+  works, a lone ⊞ opens the overview when it is released); touching a held key releases it at once. AltGr is a
+  3 s layer (consumed by a key that has an AltGr character), Shift stays one-shot. The host helper releases any
+  key or mouse button still held 10 s after its last refresh (phone gone). New mouse panel (right of the keyboard,
+  or in the right half in landscape fullscreen): left / wheel-click / right buttons (really pressed while held),
+  double click, drag toggle and a scroll joystick (all four directions, speed follows how far you push).
+  Fullscreen bar: ◨ shows/hides the right half of the keyboard, 🖱️ swaps it for the mouse, A− / A+ resize the keys
+  (also a slider in the toolbar, remembered); keys are 15 % lower.
 - **Remote desktop: on-screen full AZERTY keyboard instead of the phone keyboard.** All keys (Échap, F1–F12, arrows,
   Début/Fin/Pg, Ctrl/Alt/AltGr/⊞, sticky modifiers, Verr. Maj, key repeat). Portrait (fullscreen or not): whole
   keyboard under the screens. Landscape fullscreen: split in two halves left and right; keys over the picture are

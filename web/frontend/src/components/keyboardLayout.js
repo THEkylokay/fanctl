@@ -13,7 +13,7 @@ export const LEFT = [
   [s('Tab', 'Tab', 1.5, { small: true }), ...letters('a'), c('z'), c('e', undefined, '€'), c('r'), c('t'), c('y')],
   [m('⇪', 'Caps', 1.75), ...letters('qsdfgh')],
   [m('⇧', 'Shift', 1.25), c('<', '>'), ...letters('wxcvb')],
-  [m('Ctrl', 'Control', 1.25), m('⊞', 'Super', 1.25), m('Alt', 'Alt', 1.25), s(' ', 'Space', 4, { join: 'space' })],
+  [m('Ctrl', 'LCtrl', 1.25), m('⊞', 'Super', 1.25), m('Alt', 'Alt', 1.25), s(' ', 'Space', 4, { join: 'space' })],
 ]
 export const RIGHT = [
   [...fkeys(7, 12), s('Ins', 'Insert', 1, { small: true }), s('Supp', 'Delete', 1, { small: true })],
@@ -21,7 +21,7 @@ export const RIGHT = [
   [...letters('uiop'), c('^', '¨'), c('$', '£', '¤'), s('Déb', 'Home', 1, { small: true }), s('Pg↑', 'PageUp', 1, { small: true })],
   [...letters('jklm'), c('ù', '%'), c('*', 'µ'), s('⏎', 'Enter', 1.5), s('Fin', 'End', 1, { small: true }), s('Pg↓', 'PageDown', 1, { small: true })],
   [c('n'), c(',', '?'), c(';', '.'), c(':', '/'), c('!', '§'), m('⇧', 'Shift', 1.5), s('↑', 'Up')],
-  [s(' ', 'Space', 2.5, { join: 'space' }), m('AltGr', 'AltGr', 1.25), m('Ctrl', 'Control', 1.25), s('←', 'Left'), s('↓', 'Down'), s('→', 'Right')],
+  [s(' ', 'Space', 2.5, { join: 'space' }), m('AltGr', 'AltGr', 1.25), m('Ctrl', 'RCtrl', 1.25), s('←', 'Left'), s('↓', 'Down'), s('→', 'Right')],
 ]
 
 // Clavier entier : même rangées, moitiés recollées (les touches `join` fusionnent en une seule).

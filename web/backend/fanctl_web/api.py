@@ -23,7 +23,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
@@ -519,6 +519,19 @@ async def remote_stream(mon: str, w: int = 1280, q: int = 60, fps: int = 12):
                                                  _int(q, 20, 95, 60), _int(fps, 1, 30, 12))
     ctype, body = await remote.stream(path)
     return StreamingResponse(body, media_type=ctype, headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/remote/frame")
+async def remote_frame(mon: str, w: int = 1280, q: int = 60, fps: int = 12, since: int = -1):
+    """Mode « tirer » : le navigateur redemande une image dès qu'il a reçu la précédente (aucun tampon réseau)."""
+    remote.require_enabled()
+    path = "/frame?mon=%s&w=%d&q=%d&fps=%d&since=%d" % (remote.check_monitor(mon), _int(w, 160, 2560, 1280),
+                                                         _int(q, 20, 95, 60), _int(fps, 1, 30, 12), _int(since, -1, 2**31, -1))
+    status, seq, data = await remote.frame(path)
+    headers = {"Cache-Control": "no-store", "X-Seq": seq}
+    if status == 204 or not data:
+        return Response(status_code=204, headers=headers)
+    return Response(content=data, media_type="image/jpeg", headers=headers)
 
 
 @app.post("/api/remote/input")

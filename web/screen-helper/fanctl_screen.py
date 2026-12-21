@@ -45,7 +45,7 @@ log = logging.getLogger("fanctl_screen")
 
 IDLE_EXIT_S = int(os.environ.get("FANCTL_SCREEN_IDLE_S", "120"))   # arrêt après ce délai sans vue ni entrée
 SESSION_IDLE_S = 45                                                  # fin de la session de capture sans usage
-MAX_VIEWERS = 8
+MAX_VIEWERS = 16
 MAX_W = 2560
 KEEPALIVE_S = 2.0                                                    # ré-émet la dernière image si l'écran est fixe
 
@@ -60,7 +60,7 @@ NAMED_KEYS = {
     "Left": 0xFF51, "Up": 0xFF52, "Right": 0xFF53, "Down": 0xFF54, "PageUp": 0xFF55, "PageDown": 0xFF56,
     "Insert": 0xFF63, "Shift": 0xFFE1, "Control": 0xFFE3, "Ctrl": 0xFFE3, "Alt": 0xFFE9, "AltGr": 0xFE03,
     "Super": 0xFFEB, "Meta": 0xFFEB, "CapsLock": 0xFFE5, "Menu": 0xFF67, "Space": 0x20,
-    "PrintScreen": 0xFF61,
+    "PrintScreen": 0xFF61, "Control_L": 0xFFE3, "Control_R": 0xFFE4, "Alt_L": 0xFFE9, "Alt_R": 0xFFEA,
 }
 for _i in range(1, 13):
     NAMED_KEYS["F%d" % _i] = 0xFFBD + _i
@@ -186,7 +186,7 @@ class Source:
         src = mk("pipewiresrc")
         src.set_property("path", str(mon.node))
         src.set_property("do-timestamp", True)
-        src.set_property("keepalive-time", 300)           # ré-émet la dernière image si l'écran ne change plus
+        src.set_property("keepalive-time", 120)           # ré-émet la dernière image si l'écran ne change plus
         self.tee = mk("tee")
         self.tee.set_property("allow-not-linked", True)
         raw = mk("capsfilter")      # mémoire système uniquement : sans ça PipeWire propose du DMA-BUF et la négociation échoue
@@ -247,6 +247,9 @@ class Backend:
         self.monitors: dict[str, Monitor] = {}
         self.sources: dict[str, Source] = {}
         self.last_use = time.time()
+        self.leases: dict[tuple, list] = {}              # (écran, w, q, fps) -> [branche, dernier usage]
+        self.held_keys: dict[int, float] = {}            # keysym -> instant du dernier appui (touches maintenues)
+        self.held_btns: dict[int, float] = {}            # boutons de souris maintenus
 
     # -- D-Bus ------------------------------------------------------------------------------------
     def _call(self, dest, path, iface, method, args=None):
@@ -344,6 +347,9 @@ class Backend:
 
     def close_session(self) -> None:
         with self.lock:
+            if self.rd_path:
+                self.release_all_held()
+            self.leases.clear()
             for src in list(self.sources.values()):
                 src.stop()
             self.sources.clear()
@@ -403,6 +409,57 @@ class Backend:
         with self.lock:
             return sum(b.viewers for s in self.sources.values() for b in s.branches.values())
 
+    def lease_frame(self, mon_id: str, w: int, q: int, fps: int, since: int, wait: float):
+        """Mode « tirer » (une requête = une image, toujours la plus récente) : pas de tampon réseau, donc pas de
+        retard qui s'accumule quand le Wi-Fi ralentit. La branche d'encodage reste louée tant que les requêtes
+        continuent (libérée par reap() après quelques secondes sans requête)."""
+        key = (mon_id, w, q, fps)
+        with self.lock:
+            ls = self.leases.get(key)
+            if ls is None:
+                ls = self.leases[key] = [self.acquire(mon_id, w, q, fps), time.time()]
+            ls[1] = time.time()
+            self.last_use = ls[1]
+            br = ls[0]
+        seq, jpeg = br.wait_frame(since, wait)
+        return seq, jpeg
+
+    def reap(self) -> None:
+        now = time.time()
+        with self.lock:
+            for key, (br, last) in list(self.leases.items()):
+                if now - last > 4.0:
+                    del self.leases[key]
+                    self.release(br)
+            # sécurité : une touche/un bouton resté enfoncé (navigateur fermé, réseau coupé) est relâché
+            if self.rd_path:
+                for sym, t in list(self.held_keys.items()):
+                    if now - t > 10.0:
+                        self._release_key(sym)
+                for code, t in list(self.held_btns.items()):
+                    if now - t > 10.0:
+                        self._release_btn(code)
+
+    def _release_key(self, sym: int) -> None:
+        self.held_keys.pop(sym, None)
+        try:
+            self._call(RD, self.rd_path, RD + ".Session", "NotifyKeyboardKeysym", GLib.Variant("(ub)", (sym, False)))
+        except Exception as exc:
+            log.info("relâchement touche : %s", exc)
+
+    def _release_btn(self, code: int) -> None:
+        self.held_btns.pop(code, None)
+        try:
+            self._call(RD, self.rd_path, RD + ".Session", "NotifyPointerButton", GLib.Variant("(ib)", (code, False)))
+        except Exception as exc:
+            log.info("relâchement bouton : %s", exc)
+
+    def release_all_held(self) -> None:
+        for sym in list(self.held_keys):
+            self._release_key(sym)
+        for code in list(self.held_btns):
+            self._release_btn(code)
+
     # -- entrées ----------------------------------------------------------------------------------
     def handle_event(self, ev: dict) -> None:
         t = ev.get("t")
@@ -419,7 +476,12 @@ class Backend:
             code = BUTTONS.get(str(ev.get("b", "left")))
             if code is None:
                 raise ValueError("bouton inconnu")
-            self._call(RD, rd, RD + ".Session", "NotifyPointerButton", GLib.Variant("(ib)", (code, bool(ev.get("s")))))
+            down = bool(ev.get("s"))
+            self._call(RD, rd, RD + ".Session", "NotifyPointerButton", GLib.Variant("(ib)", (code, down)))
+            if down:
+                self.held_btns[code] = time.time()
+            else:
+                self.held_btns.pop(code, None)
         elif t == "scroll":
             dx = max(-2000.0, min(2000.0, float(ev.get("dx", 0))))
             dy = max(-2000.0, min(2000.0, float(ev.get("dy", 0))))
@@ -428,7 +490,18 @@ class Backend:
             sym = keysym_of(ev.get("sym"))
             if sym is None:
                 raise ValueError("touche inconnue")
-            self._call(RD, rd, RD + ".Session", "NotifyKeyboardKeysym", GLib.Variant("(ub)", (sym, bool(ev.get("s")))))
+            down = bool(ev.get("s"))
+            self._call(RD, rd, RD + ".Session", "NotifyKeyboardKeysym", GLib.Variant("(ub)", (sym, down)))
+            if down:
+                self.held_keys[sym] = time.time()
+            else:
+                self.held_keys.pop(sym, None)
+        elif t == "refresh":     # le client garde des touches maintenues : on repousse la sécurité de relâchement
+            now = time.time()
+            for k in self.held_keys:
+                self.held_keys[k] = now
+            for k in self.held_btns:
+                self.held_btns[k] = now
         elif t == "tap":     # appui + relâchement d'une touche, avec modificateurs éventuels : {"sym":"c","mods":["Control"]}
             sym = keysym_of(ev.get("sym"))
             mods = [keysym_of(m) for m in ev.get("mods", [])][:4]
@@ -504,6 +577,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/status":
                 return self._json({"session": backend.rd_path is not None, "viewers": backend.viewers(),
                                    "sources": {k: [list(b) for b in v.branches] for k, v in backend.sources.items()}})
+            if path == "/frame":
+                return self._frame(q)
             if path in ("/stream", "/snapshot"):
                 return self._video(path == "/snapshot", q)
             self._json({"error": "not found"}, 404)
@@ -540,6 +615,27 @@ class Handler(BaseHTTPRequestHandler):
             log.exception("POST %s", path)
             backend.close_session()            # la session est peut-être morte : la prochaine requête en recrée une
             self._json({"error": str(exc)}, 500)
+
+    def _frame(self, q: dict):
+        mon_id = q.get("mon", "")
+        w = _clamp(q.get("w"), 160, MAX_W, 1280)
+        quality = _clamp(q.get("q"), 20, 95, 60)
+        fps = _clamp(q.get("fps"), 1, 30, 12)
+        since = _clamp(q.get("since"), -1, 2**31, -1)
+        seq, jpeg = backend.lease_frame(mon_id, w, quality, fps, since, 1.5 if since >= 0 else 6.0)
+        if jpeg is None or seq == since:       # écran fixe depuis le dernier envoi : rien de nouveau
+            self.send_response(204)
+            self.send_header("X-Seq", str(seq))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(jpeg)))
+        self.send_header("X-Seq", str(seq))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(jpeg)
 
     def _video(self, single: bool, q: dict):
         mon_id = q.get("mon", "")
@@ -580,7 +676,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"\r\n")
                 self.wfile.flush()
                 last_seq, sent_at = seq, now
-                time.sleep(min_gap)
         finally:
             backend.release(br)
 
@@ -637,7 +732,8 @@ def main() -> None:
     threading.Thread(target=server.serve_forever, daemon=True, name="http").start()
     try:
         while True:
-            time.sleep(5)
+            time.sleep(1)
+            backend.reap()
             idle = time.time() - max(last_activity, backend.last_use)
             if backend.viewers() == 0 and backend.rd_path and idle > SESSION_IDLE_S:
                 backend.close_session()

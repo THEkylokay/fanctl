@@ -447,7 +447,17 @@ async def remote_controls(request: Request, body: dict = Body(...)):
 @app.get("/api/remote/monitors")
 async def remote_monitors():
     remote.require_enabled()
-    return await remote.request("GET", "/monitors")
+    data = await remote.request("GET", "/monitors")
+    # Le voile d'assombrissement par écran (extension fanctl) est dessiné dans le compositeur, donc la capture
+    # le contient : on transmet son niveau pour que l'interface puisse compenser (clé "x,y" de l'écran).
+    try:
+        levels = json.loads((Path(os.environ.get("XDG_CONFIG_HOME", "/config")) / "fanctl" / "dim-levels.json").read_text())
+    except (OSError, ValueError):
+        levels = {}
+    for m in data.get("monitors", []):
+        lv = levels.get("%d,%d" % (m["x"], m["y"]))
+        m["dim"] = float(lv) if isinstance(lv, (int, float)) and 0 < lv < 1 else 1.0
+    return data
 
 
 @app.get("/api/remote/stream")

@@ -27,6 +27,8 @@
           <option value="normal">Normal</option>
           <option value="fluid">Fluide</option>
         </select>
+        <button class="btn" :class="{ active: boost }" @click="boost = !boost"
+                title="Afficher tous les écrans au même niveau de luminosité (annule l'effet des voiles dans cette page seulement)">☀️</button>
         <button class="btn" @click="fullscreen" title="Plein écran">⛶</button>
       </div>
 
@@ -66,7 +68,7 @@
       <!-- Scène : les écrans, à leur place physique -->
       <div class="rm-stage" ref="stage" :class="{ armed: info.armed }" :style="{ aspectRatio: stageRatio }">
         <div v-for="m in shownMonitors" :key="m.id" class="rm-mon" :style="monStyle(m)">
-          <img :src="streams[m.id]" alt="" draggable="false" :data-mon="m.id"
+          <img :src="streams[m.id]" alt="" draggable="false" :data-mon="m.id" :style="imgStyle(m)"
                @pointerdown="onDown($event, m)" @pointermove="onMove($event, m)" @pointerup="onUp($event, m)"
                @pointercancel="onCancel($event)" @contextmenu.prevent @error="streamFailed(m.id)" />
           <span class="rm-label">{{ m.id }}</span>
@@ -163,6 +165,12 @@ const stageRatio = computed(() => {
   const m = shownMonitors.value[0]
   return m ? `${m.w} / ${m.h}` : '16 / 9'
 })
+// Les écrans assombris par fanctl (voile dans le compositeur) arrivent noirs : on remet tous les écrans au même niveau (gain 1/niveau du voile, au plus ×10 ; le voile lui-même n'est pas touché).
+const boost = ref(localStorage.getItem('fanctl.remote.boost') !== '0')
+watch(boost, (v) => localStorage.setItem('fanctl.remote.boost', v ? '1' : '0'))
+function imgStyle(m) {
+  return boost.value && m.dim && m.dim < 1 ? { filter: `brightness(${Math.min(10, 1 / m.dim).toFixed(2)})` } : {}
+}
 function monStyle(m) {
   if (view.value !== 'all') return { left: 0, top: 0, width: '100%', height: '100%' }
   const b = bounds.value

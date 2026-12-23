@@ -38,6 +38,7 @@
       "group": "test",
       "description": "Mini serveur inoffensif (8 s pour démarrer)",
       "url": "http://{host}:8199/",
+      "upstream": "127.0.0.1:8199",
       "compose": {
         "dir": "/media/SSD4TB/ACEESH/common/2_dev/VsCodeProjects/fanctl/homelab/test-app",
         "files": ["compose.yaml"],

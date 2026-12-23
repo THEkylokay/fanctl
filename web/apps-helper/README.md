@@ -31,6 +31,7 @@ Pour ajouter une appli, **tu** ajoutes une entrée :
 | `url` | adresse à ouvrir ; `{host}` = le nom par lequel on a ouvert fanctl (jusqu'au proxy : `http://{host}:8189/`) |
 | `compose.dir` / `files` / `project` | projet compose (nom de projet **existant** pour reprendre un conteneur déjà créé). `dir` doit être sous `/media/SSD4TB/ACEESH/common` ou `/media/HDD/common` (après résolution des liens symboliques), sinon l'entrée est refusée |
 | `health.url` | sonde HTTP facultative (127.0.0.1 uniquement) en plus du `healthcheck` du conteneur |
+| `upstream` | `127.0.0.1:port` utilisé par le proxy (`homelab/proxy/gen_config.py`) ; par défaut déduit de `health.url` |
 | `gpu_group` | deux applis du même groupe ne démarrent pas ensemble (VRAM 8 Go) |
 | `start_timeout_s` | au-delà, « pas prêt » passe en erreur (300 par défaut) |
 | `control` | `false` = affichée mais sans interrupteur |

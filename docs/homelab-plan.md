@@ -84,7 +84,7 @@ secrets hors des `.env` (sops/age ou secrets Docker) ; procédure de révocation
 | Proxy | **Caddy** (image officielle, `network_mode: host`, `default_bind` explicite) | HTTPS automatique, config en 10 lignes, `handle_errors` pour la page « arrêtée ». Atteint les applis sur `127.0.0.1` sans `docker.sock`. |
 | Noms | `*.lab.internal` (`.internal` est réservé par l'ICANN aux réseaux privés) | décision utilisateur : noms internes, pas de domaine. |
 | HTTPS | Caddy `tls internal` : CA privée de Caddy | décision utilisateur : un avertissement sur le téléphone ne le dérange pas. ⚠ À vérifier sur le téléphone : Chrome Android bloque service workers / passkeys / WebAuthn derrière une erreur de certificat « passée outre » ; **installer la CA racine une fois** (Réglages › Sécurité › certificat CA) règlerait Authelia et Vaultwarden en 2 minutes. |
-| DNS local | **CoreDNS** (≈ 15 Mo) ou Technitium (déjà en config dans l'ancien lab, 405 Mo d'image, plus lourd) | Une zone `lab.internal` suffit. Un DNS « maison » n'est utile que si le téléphone le voit : via WireGuard (le client reçoit `DNS =` du PC). À la maison sans VPN le téléphone interroge la box → les noms ne se résolvent pas ; on prévoira deux profils WireGuard (« maison » / « dehors ») ou un `hosts` côté appli. |
+| DNS local | **CoreDNS** (image de 15 Mo, ≈ 20 Mo de RAM ; port 53 de l'hôte déjà pris par systemd-resolved et libvirt → lier à l'IP du VPN) ou Technitium (déjà en config dans l'ancien lab, 405 Mo d'image, plus lourd) | Une zone `lab.internal` suffit. Un DNS « maison » n'est utile que si le téléphone le voit : via WireGuard (le client reçoit `DNS =` du PC). À la maison sans VPN le téléphone interroge la box → les noms ne se résolvent pas ; on prévoira deux profils WireGuard (« maison » / « dehors ») ou un `hosts` côté appli. |
 | SSO / MFA | **Authelia** (forward-auth Caddy, passkey + TOTP, ≈ 30 Mo, config fichier) | Les apps n'ont pas à gérer de MFA. Authentik (Postgres + Redis, ~1 Go) trop lourd ; Pocket ID est OIDC pur, il faudrait que chaque app parle OIDC. fanctl garde son propre mot de passe en seconde couche. |
 | Mots de passe | **Vaultwarden** (compatible Bitwarden) | Pas de gestionnaire maison. Hors SSO (l'appli Bitwarden de l'Android ne passe pas un portail web) mais joignable seulement via VPN, + 2FA propre. |
 | VPN | **WireGuard** (noyau Linux) | Un seul port UDP. Nécessite une IPv4 publique (pas de CGNAT) — voir « Questions ouvertes ». |
@@ -95,8 +95,8 @@ secrets hors des `.env` (sops/age ou secrets Docker) ; procédure de révocation
 - [x] Plan (ce document).
 - [x] Helper hôte à liste blanche `web/apps-helper/` + catalogue.
 - [x] API backend `/api/apps` + onglet « 🧩 Applications » dans fanctl (icône grisée tant que pas saine, interrupteur d'état).
-- [x] Test de bout en bout : app de test inoffensive (`homelab/test-app`) ; Design Board passé à la demande (accord de l'utilisateur) et testé ; **ComfyUI non démarré** (c'est lui qui le relance).
-- [x] Preuve de concept Caddy (HTTPS `tls internal`, page « app arrêtée », noms `*.lab.localhost`) + CoreDNS — sur ports hauts de `127.0.0.1` ; **aucun** bind sur 53/80/443.
+- [x] Test de bout en bout : app de test inoffensive (`homelab/test-app`) ; Design Board passé à la demande (accord de l'utilisateur) et testé (démarrage ~6 s, arrêt 1 s) ; **ComfyUI non démarré** (c'est lui qui le relance). Le composant a été vérifié dans un vrai navigateur avec une page d'essai branchée sur le vrai helper ; l'onglet dans fanctl authentifié n'a pas été vu (mot de passe réel non utilisé).
+- [x] Preuve de concept Caddy (HTTPS `tls internal`, page « app arrêtée », noms `*.lab.localhost`) + CoreDNS — `homelab/proxy/`, ports hauts de `127.0.0.1` (18443 / 15353) ; **aucun** bind sur 53/80/443. Vérifié avec `curl --cacert` et `dig` ; le navigateur de l'assistant refuse la CA privée, donc le rendu de la page « arrêtée » n'a pas été vu à l'écran.
 - [ ] Mettre les ports de Design Board / ComfyUI / filebrowser sur `127.0.0.1` : **à faire au moment d'ouvrir le proxy** (sinon les apps seraient injoignables depuis le téléphone entre-temps).
 
 ### Phase 2 — la porte d'entrée (attend des accords)
@@ -128,5 +128,6 @@ exécuté** ; l'utilisateur lance les commandes sudo lui-même.
 | filebrowser | ✅ inchangé (« c'est normal ») |
 | Data-root Docker sur SSD | ✅ procédure préparée, ⏳ exécution par l'utilisateur |
 | IPv4 publique / CGNAT, redirection UDP | ⏳ à vérifier dans la box |
+| Où est imgswipe (compose) ? Il n'est pas dans le catalogue faute de l'avoir trouvé (to720p n'est pas touché) | ⏳ |
 | PC allumé 24/7 ? Ethernet ? BIOS « restore on AC power loss » ? | ⏳ (serveur en WiFi + Wake-on-LAN = peu fiable) |
 | Ports 53/80/443, pare-feu, VPN, box | ⏳ accord explicite avant chaque ouverture |

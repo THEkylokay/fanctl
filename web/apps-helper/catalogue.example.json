@@ -1,0 +1,48 @@
+{
+  "_doc": "Catalogue des applications pilotables depuis fanctl = LISTE BLANCHE du helper (copié dans ~/.config/fanctl-apps/catalogue.json, jamais écrasé par install.sh). Dossiers de projet : uniquement sous /media/SSD4TB/ACEESH/common ou /media/HDD/common. 'url' accepte {host} (le nom par lequel on a ouvert fanctl). 'health.url' : sonde HTTP facultative, 127.0.0.1 seulement. 'gpu_group' : deux applis du même groupe ne tournent pas ensemble.",
+  "apps": [
+    {
+      "id": "design-board",
+      "name": "Design Board",
+      "icon": "🎨",
+      "group": "outils",
+      "description": "Revue d'assets et de maquettes",
+      "url": "http://{host}:8189/",
+      "compose": {
+        "dir": "/media/SSD4TB/ACEESH/common/6_apps/design-board",
+        "files": ["docker-compose.yml", "docker-compose.override.yml"],
+        "project": "design-board"
+      },
+      "health": {"url": "http://127.0.0.1:8189/"}
+    },
+    {
+      "id": "comfyui",
+      "name": "ComfyUI",
+      "icon": "🖼️",
+      "group": "IA",
+      "description": "Génération d'images/3D (GPU)",
+      "url": "http://{host}:8188/",
+      "gpu_group": "gpu",
+      "start_timeout_s": 600,
+      "compose": {
+        "dir": "/media/SSD4TB/ACEESH/common/6_apps/workflow-AI-game/genai-comfyui",
+        "files": ["compose.yaml"],
+        "project": "genai-lab"
+      },
+      "health": {"url": "http://127.0.0.1:8188/"}
+    },
+    {
+      "id": "homelab-test",
+      "name": "Appli de test",
+      "icon": "🧪",
+      "group": "test",
+      "description": "Mini serveur inoffensif (8 s pour démarrer)",
+      "url": "http://{host}:8199/",
+      "compose": {
+        "dir": "/media/SSD4TB/ACEESH/common/2_dev/VsCodeProjects/fanctl/homelab/test-app",
+        "files": ["compose.yaml"],
+        "project": "homelab-test"
+      }
+    }
+  ]
+}

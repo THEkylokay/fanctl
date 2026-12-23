@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from .apps import AppsClient, AppsError
 from .auth import COOKIE, SESSION_DAYS, Auth, AuthMiddleware, client_ip, parse_form, session_cookie
 from . import fanctl_core  # noqa: F401
 import windows
@@ -46,6 +47,7 @@ bus = EventBus()
 control = FanController()
 shutdown_mgr = ShutdownManager()
 remote = RemoteScreen()
+apps_client = AppsClient()
 control.extra_snapshot = lambda: {"shutdown": shutdown_mgr.snapshot()}
 auth: Auth | None = None
 
@@ -100,9 +102,35 @@ async def _remote_error(_request: Request, exc: RemoteError):
     return JSONResponse({"error": str(exc)}, status_code=exc.status)
 
 
+@app.exception_handler(AppsError)
+async def _apps_error(_request: Request, exc: AppsError):
+    return JSONResponse({"error": str(exc)}, status_code=exc.status)
+
+
 @app.exception_handler(ControlError)
 async def _control_error(_request: Request, exc: ControlError):
     return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+# --- applications à la demande (voir apps.py : tout passe par le helper hôte à liste blanche) -------
+@app.get("/api/apps")
+async def apps_list():
+    return await apps_client.list()
+
+
+@app.post("/api/apps/{app_id}/start")
+async def apps_start(app_id: str):
+    return await apps_client.act(app_id, "start")
+
+
+@app.post("/api/apps/{app_id}/stop")
+async def apps_stop(app_id: str):
+    return await apps_client.act(app_id, "stop")
+
+
+@app.get("/api/apps/{app_id}/logs")
+async def apps_logs(app_id: str, lines: int = 80):
+    return await apps_client.logs(app_id, lines)
 
 
 # --- health / auth -----------------------------------------------------------------------

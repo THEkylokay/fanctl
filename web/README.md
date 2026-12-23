@@ -71,3 +71,11 @@ Onglet « 🖱️ À distance » : les écrans du PC en direct, à leur place ph
 (le doigt = la souris sur l'écran touché) et clavier AZERTY complet à l'écran, à la demande (sous l'écran en portrait ; en plein écran paysage, coupé en deux de part et d'autre, touches translucides sur l'image, opaques sur le noir). Les écrans ne sont jamais déformés (barres noires si besoin). Ctrl / ⊞ / Alt sont de vraies touches maintenues 3 s après la dernière touche tapée ; panneau souris (gauche, molette, droit, double-clic, joystick de défilement) ; taille des touches réglable ; image tirée à la demande (faible latence). **Désactivé par défaut**, en trois verrous
 (connexion → interrupteur « bureau à distance » → contrôles armés avec le mot de passe fanctl). Nécessite le
 service hôte `screen-helper/` — voir son [README](screen-helper/README.md) (`screen-helper/install.sh`).
+
+## Applications à la demande
+
+Onglet « 🧩 Applications » : une carte par appli du catalogue (ComfyUI, Design Board, …) avec son icône (cliquable
+seulement quand l'appli est démarrée et saine) et un interrupteur démarrage/arrêt. fanctl ne parle jamais à Docker :
+il passe par le service hôte à liste blanche `apps-helper/` (`apps-helper/install.sh`, voir son
+[README](apps-helper/README.md)) — pas de `docker.sock` dans le conteneur. Plan d'ensemble (proxy HTTPS, SSO, VPN,
+Vaultwarden, applications à la volée) : [`../docs/homelab-plan.md`](../docs/homelab-plan.md).

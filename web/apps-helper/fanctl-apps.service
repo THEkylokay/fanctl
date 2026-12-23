@@ -1,0 +1,10 @@
+[Unit]
+Description=fanctl — start/stop des applications à la demande (liste blanche ; lancé par la socket, s'arrête seul)
+Requires=fanctl-apps.socket
+After=fanctl-apps.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I %h/.local/share/fanctl-apps/fanctl_apps.py
+Restart=no
+NoNewPrivileges=yes

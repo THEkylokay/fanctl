@@ -5,6 +5,7 @@
       <button class="mtab" :class="{ active: tab === 'system' }" @click="setTab('system')">🎛️ Système</button>
       <button class="mtab" :class="{ active: tab === 'screens' }" @click="setTab('screens')">🖥️ Écrans</button>
       <button class="mtab" :class="{ active: tab === 'remote' }" @click="setTab('remote')">🖱️ À distance</button>
+      <button class="mtab" :class="{ active: tab === 'apps' }" @click="setTab('apps')">🧩 Applications</button>
     </nav>
     <div class="top-right">
       <span class="sub" v-if="state">{{ footerLine }}</span>
@@ -251,6 +252,9 @@
     <!-- ============ Tab 3: remote desktop (monté seulement quand l'onglet est ouvert : les flux s'arrêtent sinon) ============ -->
     <RemoteScreens v-if="tab === 'remote'" @error="(m) => (errorMsg = m)" />
 
+    <!-- ============ Tab 4: applications à la demande (montée seulement quand l'onglet est ouvert : pas de sondage sinon) ============ -->
+    <AppsPanel v-if="tab === 'apps'" @error="(m) => (errorMsg = m)" />
+
     <footer class="pagefoot">fanctl</footer>
   </template>
 </template>
@@ -265,10 +269,11 @@ import ScreenEqualizer from './components/ScreenEqualizer.vue'
 import WindowsTable from './components/WindowsTable.vue'
 import ShutdownCard from './components/ShutdownCard.vue'
 import RemoteScreens from './components/RemoteScreens.vue'
+import AppsPanel from './components/AppsPanel.vue'
 import { MAX_PROFILES } from './curveMath.js'
 
 const state = ref(null)
-const tab = ref(localStorage.getItem('fanctl.tab') === 'screens' ? 'screens' : 'system')
+const tab = ref(['screens', 'apps'].includes(localStorage.getItem('fanctl.tab')) ? localStorage.getItem('fanctl.tab') : 'system')
 function setTab(t) {
   tab.value = t
   if (t !== 'remote') localStorage.setItem('fanctl.tab', t)  // la vue distante ne se rouvre jamais toute seule

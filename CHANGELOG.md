@@ -4,6 +4,16 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Homelab « à la demande » — phase 1: start/stop apps from fanctl ("🧩 Applications" tab).** One card per app of
+  a host-side catalogue (`~/.config/fanctl-apps/catalogue.json`): the icon opens the app only when it is started AND
+  healthy (greyed otherwise), the toggle below goes stopped → starting (spinner until the healthcheck passes) →
+  running → stopping, or error (message + log excerpt). Docker is never reachable from the fanctl container: a new
+  host service `web/apps-helper/` (systemd user socket-activated, same pattern as the screen helper) only knows the
+  catalogue (a fixed whitelist: `compose up -d`, `stop`, status, logs; project dirs only under the two `common`
+  roots) and refuses to start two apps of the same GPU group. API: `GET /api/apps`, `POST /api/apps/{id}/start|stop`,
+  `GET /api/apps/{id}/logs`. Design Board is now on-demand (`restart: "no"`, `init: true`). Plan and open
+  decisions: `docs/homelab-plan.md`; proxy proof of concept: `homelab/proxy/`; Docker-on-SSD procedure (not run):
+  `docs/homelab-docker-sur-ssd.md`.
 - **Remote desktop: much lower latency, held modifiers, mouse panel, resizable keys.**
   Video now runs in "pull" mode (`GET /api/remote/frame`): one request = the latest frame, asked again as soon as
   it has arrived, so nothing piles up in network buffers (the old endless MJPEG stream drifted behind on Wi-Fi);

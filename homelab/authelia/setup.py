@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 HL = Path(os.environ.get("HOMELAB_DIR", "/media/SSD4TB/ACEESH/common/6_apps/homelab")) / "authelia"
-DOMAIN = os.environ.get("HOMELAB_DOMAIN", "lab.internal")
+DOMAIN = os.environ.get("HOMELAB_SSO_DOMAIN", "lab.aceesh")   # domaine du COOKIE : doit contenir un point (« aceesh » seul = TLD, rejeté par Chrome)
 PLACEHOLDER_HASH = "$argon2id$v=19$m=65536,t=3,p=4$wIE8NkPHccVxF1TuqpkpLQ$N/xwbvSeolhBUuqGg4uAKyh9YAUiv5Y/FRU+36CZdes"
 CONF, DATA, SECRETS = HL / "config", HL / "data", HL / "config" / "secrets"
 
@@ -77,7 +77,7 @@ regulation:
         # Authelia refuse de démarrer sans aucun utilisateur : on met un compte DÉSACTIVÉ (mot de passe aléatoire jeté) qui ne
         # permet aucune connexion ; add-user.sh le remplace par TON compte.
         users.write_text("# Utilisateurs Authelia — créés par add-user.sh (jamais à la main, jamais dans git).\nusers:\n  _placeholder:\n"
-                         "    disabled: true\n    displayname: inactif\n    password: \"%s\"\n    email: none@lab.internal\n" % PLACEHOLDER_HASH)
+                         "    disabled: true\n    displayname: inactif\n    password: \"%s\"\n    email: none@lab.aceesh\n" % PLACEHOLDER_HASH)
         users.chmod(0o600)
     print("Authelia prêt :", cfg)
     return 0

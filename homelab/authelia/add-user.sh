@@ -2,7 +2,7 @@
 # Crée (ou remplace) TON utilisateur Authelia. À lancer TOI-MÊME dans un terminal : le mot de passe est demandé ici,
 # il n'est ni affiché, ni stocké en clair, ni passé en argument (seul son empreinte argon2 va dans users_database.yml).
 #   ./add-user.sh [identifiant]        (par défaut : arthur)
-# Ensuite : active le SSO sur les noms (régénère le proxy), puis enregistre ton 2e facteur sur https://auth.lab.internal.
+# Ensuite : active le SSO sur les noms (régénère le proxy), puis enregistre ton 2e facteur sur https://auth.aceesh.
 set -euo pipefail
 cd "$(dirname "$0")"
 USER_ID="${1:-arthur}"
@@ -21,12 +21,12 @@ users:
     disabled: false
     displayname: "$USER_ID"
     password: "$HASH"
-    email: $USER_ID@lab.internal
+    email: $USER_ID@lab.aceesh
     groups: [admins]
 YAML
 chmod 600 "$CONF/users_database.yml"
 echo "utilisateur $USER_ID créé."
 ../proxy/apply.sh --sso on
 echo
-echo "Suite : démarre « Authelia » dans fanctl, ouvre https://auth.lab.internal, connecte-toi, puis « Ajouter une méthode » (TOTP ou clé d'accès)."
+echo "Suite : démarre « Authelia » dans fanctl, ouvre https://auth.aceesh, connecte-toi, puis « Ajouter une méthode » (TOTP ou clé d'accès)."
 echo "Le code de confirmation d'enregistrement s'affiche dans : /media/SSD4TB/ACEESH/common/6_apps/homelab/authelia/data/notification.txt"

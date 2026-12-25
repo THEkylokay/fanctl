@@ -6,7 +6,7 @@ des applis** (`~/.config/fanctl-apps/catalogue.json`, voir `web/apps-helper/`) :
 | | |
 |---|---|
 | Caddy | `192.168.1.20:80/443` + le port « secours » de chaque appli (`http://192.168.1.20:8189`…), CA privée (`tls internal`), redirection HTTP→HTTPS, page « 💤 appli arrêtée » (503) |
-| CoreDNS | `192.168.1.20:53` **et** `127.0.0.1:53` (jamais `0.0.0.0` : systemd-resolved tient 127.0.0.53/54, libvirt 192.168.122.1). `*.lab.internal` → `192.168.1.20` (joker : une nouvelle appli n'a pas besoin de ligne DNS) ; tout le reste est relayé à la box (`192.168.1.1`) puis `1.1.1.1`, `9.9.9.9`, avec cache |
+| CoreDNS | `192.168.1.20:53` **et** `127.0.0.1:53` (jamais `0.0.0.0` : systemd-resolved tient 127.0.0.53/54, libvirt 192.168.122.1). `*.aceesh` (donc aussi `*.lab.aceesh`) → `192.168.1.20` (joker : une nouvelle appli n'a pas besoin de ligne DNS) ; tout le reste est relayé à la box (`192.168.1.1`) puis `1.1.1.1`, `9.9.9.9`, avec cache |
 | Droits | `cap_drop: ALL` + `NET_BIND_SERVICE` (ports < 1024 : **aucun sudo**, aucun sysctl), `read_only`, `no-new-privileges`, utilisateur 1000, 128 Mo / 64 Mo ; pas de `docker.sock` ; seuls volumes : sa config et sa CA |
 | Données | `/media/SSD4TB/ACEESH/common/6_apps/homelab/proxy/` : `Caddyfile`, `Corefile` (générés) et `data/` = **la CA privée, clé racine incluse — jamais dans git** |
 
@@ -22,8 +22,9 @@ IP:port), `ip_scheme` (`http`/`https`), `ip_fallback` (`false` = pas de secours)
 Pas d'`upstream` loopback (`127.0.0.1:<port>`) = pas de site (ex. WireGuard) ; un `upstream` hors loopback est ignoré.
 
 ## SSO (Authelia)
+Domaine du cookie : `lab.aceesh` (Chrome rejette `Domain=aceesh`, un TLD seul — vérifié). Quand le SSO est actif, `x.aceesh` d'une appli `auth: "sso"` redirige vers `x.lab.aceesh` (forward_auth) ; le portail est `auth.lab.aceesh` (`auth.aceesh` y redirige, champ `auth: "portal"`) ; `fanctl.lab.aceesh` redirige vers `fanctl.aceesh` (exigé par Authelia pour `default_redirection_url`). Option `--sso-domain`.
 Pour les noms d'une appli `auth: "sso"` : `forward_auth 127.0.0.1:9091` avant le `reverse_proxy`. Le **secours IP:port** ne passe pas par le SSO
-(un cookie est lié à `lab.internal`). Fanctl, Vaultwarden et le portail Authelia n'ont jamais de SSO devant. Si Authelia est arrêtée,
+(un cookie est lié à `lab.aceesh`). Fanctl, Vaultwarden et le portail Authelia n'ont jamais de SSO devant. Si Authelia est arrêtée,
 les noms protégés répondent « appli arrêtée » (échec fermé) : on la démarre dans fanctl.
 
 ## Téléphone
@@ -31,10 +32,10 @@ les noms protégés répondent « appli arrêtée » (échec fermé) : on la dé
 [`docs/homelab-telephone.md`](../../docs/homelab-telephone.md).
 
 ## Vérifié (2026-12-25, sur cette machine)
-- `dig @192.168.1.20` et `@127.0.0.1` : `vault.lab.internal → 192.168.1.20`, `example.com` relayé ; AAAA d'un nom du homelab : vide (pas d'erreur).
+- `dig @192.168.1.20` et `@127.0.0.1` : `vault.aceesh → 192.168.1.20`, `example.com` relayé ; AAAA d'un nom du homelab : vide (pas d'erreur).
 - `ss -ltn` : 53/80/443 et les ports « secours » liés à `192.168.1.20` seulement.
 - `curl --cacert <racine> --resolve …` : tous les noms en HTTPS valide ; appli arrêtée → 503 + page ; secours IP:port ; `Host`/cookie SSO testés avec un
-  utilisateur jetable (redirection vers `auth.lab.internal` sans cookie, 200 avec le cookie, 401 si mauvais mot de passe).
+  utilisateur jetable (redirection vers `auth.lab.aceesh` sans cookie, 200 avec le cookie, 401 si mauvais mot de passe).
 - Pas vu à l'écran : le téléphone réel (réglage DNS/CA) ; le navigateur de l'assistant refuse une CA privée.
 
 ## Limites

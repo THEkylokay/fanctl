@@ -5,7 +5,7 @@
 # - Écoute UDP 51820 sur l'adresse LAN du PC seulement. Depuis Internet, il faut un renvoi UDP 51820 → 192.168.1.20 dans la box :
 #   NON fait (pas de mot de passe de la box) ; tant qu'il n'existe pas, la VPN ne marche que depuis le réseau local.
 # - Mode « tunnel partagé » (split) : seul le trafic vers le réseau du VPN (10.13.13.0/24) et vers le PC (192.168.1.20) passe par le tunnel ;
-#   le DNS du pair est CoreDNS du homelab (192.168.1.20), donc les noms *.lab.internal marchent à travers le tunnel.
+#   le DNS du pair est CoreDNS du homelab (192.168.1.20), donc les noms *.aceesh marchent à travers le tunnel.
 name: homelab-wireguard
 
 services:

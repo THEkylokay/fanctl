@@ -85,7 +85,7 @@ class App:
         self.url = s("url", "", 300)
         if self.url and not re.match(r"^https?://", self.url):
             raise ValueError("url invalide")
-        self.url_name = s("url_name", "", 300)       # adresse par nom (proxy) : https://<host>.lab.internal/
+        self.url_name = s("url_name", "", 300)       # adresse par nom (proxy) : https://<host>.aceesh/
         if self.url_name and not re.match(r"^https://[a-z0-9.-]+(:\d+)?/", self.url_name):
             raise ValueError("url_name invalide")
         self.description = s("description", "", 300)

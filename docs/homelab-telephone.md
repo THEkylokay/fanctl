@@ -8,16 +8,24 @@ LAN du PC, **jamais à Internet** : rien n'est exposé dehors.
 
 | Appli | Par nom (HTTPS, après réglage DNS + CA) | Secours sans DNS | SSO |
 |---|---|---|---|
-| fanctl | `https://fanctl.lab.internal` | `http://192.168.1.20:7778` | non (son mot de passe) |
-| Mots de passe (Vaultwarden) | `https://vault.lab.internal` | `https://192.168.1.20:8222` (CA requise) | non (a son propre compte) |
-| Connexion (Authelia) | `https://auth.lab.internal` | — (un cookie de SSO ne marche que par nom) | — |
-| Fichiers (filebrowser) | `https://files.lab.internal` | `http://192.168.1.20:6767` | oui, une fois activé |
-| Design Board | `https://design-board.lab.internal` | `http://192.168.1.20:8189` | oui, une fois activé |
-| ComfyUI | `https://comfyui.lab.internal` | `http://192.168.1.20:8188` | oui, une fois activé |
+| fanctl | `https://fanctl.aceesh` | `http://192.168.1.20:7778` | non (son mot de passe) |
+| Mots de passe (Vaultwarden) | `https://vault.aceesh` | `https://192.168.1.20:8222` (CA requise) | non (a son propre compte) |
+| Connexion (Authelia) | `https://auth.aceesh` | — (un cookie de SSO ne marche que par nom) | — |
+| Fichiers (filebrowser) | `https://files.aceesh` | `http://192.168.1.20:6767` | oui, une fois activé |
+| Design Board | `https://board.aceesh` | `http://192.168.1.20:8189` | oui, une fois activé |
+| ComfyUI | `https://comfyui.aceesh` | `http://192.168.1.20:8188` | oui, une fois activé |
 | Proxy & DNS, VPN WireGuard | pas d'interface web — interrupteur dans fanctl | | |
 
+> ⚠ **Tape toujours `https://` devant** (`https://vault.aceesh`) : sur Android, Chrome prend un mot sans `https://` pour une
+> recherche, et `.aceesh` n'est pas un suffixe qu'il connaît. Enregistre les adresses en favori / écran d'accueil.
+>
+> **Pourquoi `auth` est « .lab.aceesh »** : pour le SSO, un cookie doit être posé sur un domaine à deux niveaux — Chrome **rejette**
+> un cookie `Domain=aceesh` (un seul mot = un suffixe ; vérifié). Les cookies d'Authelia sont donc sur `lab.aceesh`. Concrètement :
+> quand le SSO est actif, `https://files.aceesh` (ou `board…`, `comfyui…`) te **redirige** tout seul vers `https://files.lab.aceesh`,
+> puis vers la page de connexion `https://auth.lab.aceesh` (`https://auth.aceesh` y redirige aussi). Tu tapes toujours le nom court.
+>
 > Ce que fait le « secours IP:port » : il passe **par le proxy** (donc la page « 💤 appli arrêtée » s'affiche si l'appli est
-> éteinte) mais **sans SSO** : un cookie de SSO est lié au nom `lab.internal`, pas à une IP. Sur ton Wi-Fi de confiance
+> éteinte) mais **sans SSO** : un cookie de SSO est lié à un nom (`lab.aceesh`), pas à une IP. Sur ton Wi-Fi de confiance
 > c'est comme avant ; le SSO protège les **noms**.
 
 ## À faire une fois sur le téléphone (≈ 3 minutes)
@@ -27,12 +35,12 @@ Réglages › Wi-Fi › (ton réseau) › ✏️ Modifier › Options avancées 
 - Adresse IP : laisse celle que le téléphone propose (c'est l'actuelle) ; Passerelle : `192.168.1.1` ; Longueur du préfixe : `24`.
 - **DNS 1 : `192.168.1.20`** (le PC) — **DNS 2 : `1.1.1.1`** (public).
 
-Le PC relaie tout ce qui n'est pas `*.lab.internal` vers la box puis des DNS publics : **Internet marche normalement**.
-Contrôle : dans Chrome, `https://fanctl.lab.internal` doit s'ouvrir (après l'étape 2 sans avertissement).
+Le PC relaie tout ce qui n'est pas `*.aceesh` vers la box puis des DNS publics : **Internet marche normalement**.
+Contrôle : dans Chrome, `https://fanctl.aceesh` doit s'ouvrir (après l'étape 2 sans avertissement).
 
 ⚠ Si Chrome ne trouve pas le nom : Chrome › ⋮ › Paramètres › Confidentialité › **Utiliser un DNS sécurisé = désactivé**
 (ce réglage contourne le DNS du Wi-Fi). Et si le PC est éteint, le DNS 1 ne répond pas : la **première** requête de chaque
-page est alors lente (le DNS 2 prend le relais) — remets « Paramètres IP : DHCP » si ça te gêne ; les noms `lab.internal`
+page est alors lente (le DNS 2 prend le relais) — remets « Paramètres IP : DHCP » si ça te gêne ; les noms `.aceesh`
 ne marchent de toute façon que PC allumé. Les adresses de secours (IP:port) fonctionnent dans tous les cas.
 
 ### 2. Installer le certificat racine du homelab (une seule fois)
@@ -44,18 +52,18 @@ Sans cette étape les pages marchent mais avec un avertissement, et Vaultwarden 
 service workers refusent de fonctionner. (L'emplacement exact du menu varie un peu selon la marque du téléphone.)
 
 ### 3. Créer TON compte Vaultwarden (je ne tape aucun mot de passe à ta place)
-1. fanctl › Applications › démarre **Mots de passe** (une dizaine de secondes) ; ouvre `https://vault.lab.internal`.
+1. fanctl › Applications › démarre **Mots de passe** (une dizaine de secondes) ; ouvre `https://vault.aceesh`.
 2. **Créer un compte** : e-mail + mot de passe maître (long, que tu retiens ; il n'est récupérable par personne).
 3. Quand c'est fait, sur le PC, ferme les inscriptions : `homelab/vaultwarden/close-signups.sh` (une seule fois).
-4. L'appli Bitwarden : « Se connecter » › serveur auto-hébergé › `https://vault.lab.internal`.
+4. L'appli Bitwarden : « Se connecter » › serveur auto-hébergé › `https://vault.aceesh`.
 Sauvegarde du coffre : `homelab/vaultwarden/backup.sh` (copie datée dans `…/6_apps/homelab/vaultwarden/backups/`, garde 14).
 
 ### 4. Activer le SSO + MFA (Authelia) — à faire quand tu veux
 Sur le PC, dans un terminal : `homelab/authelia/add-user.sh arthur` → tu tapes TON mot de passe (≥ 12 caractères, jamais
 affiché ni enregistré en clair) ; le script active le SSO sur les noms et recharge le proxy. Puis : fanctl › démarre
-**Connexion (SSO)** › ouvre `https://auth.lab.internal` › connecte-toi › **Ajouter une méthode** (TOTP ou clé d'accès). Le code
+**Connexion (SSO)** › ouvre `https://auth.aceesh` › connecte-toi › **Ajouter une méthode** (TOTP ou clé d'accès). Le code
 de vérification de l'inscription est écrit dans `…/6_apps/homelab/authelia/data/notification.txt` (pas d'e-mail).
-Ensuite, ouvrir `design-board.lab.internal`, `comfyui…` ou `files…` demande le mot de passe + le 2e facteur ; **Authelia doit
+Ensuite, ouvrir `board.aceesh`, `comfyui…` ou `files…` demande le mot de passe + le 2e facteur ; **Authelia doit
 être démarré** (sinon ces noms affichent « appli arrêtée » : démarre-le dans fanctl, ou passe par le secours IP:port).
 
 ## Le VPN (WireGuard)

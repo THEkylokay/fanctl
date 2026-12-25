@@ -69,7 +69,7 @@ const transitional = computed(() => (data.value?.apps || []).some((a) => a.state
 
 const LABELS = { stopped: 'Arrêtée', starting: 'Démarrage…', running: 'En marche', stopping: 'Arrêt…', error: 'Erreur' }
 const label = (s) => LABELS[s] || s
-// Ouvert par un nom du homelab (fanctl.lab.internal) → l'adresse par nom de l'appli (HTTPS via le proxy) ; sinon (par IP) → son secours IP:port.
+// Ouvert par un nom du homelab (fanctl.aceesh) → l'adresse par nom de l'appli (HTTPS via le proxy) ; sinon (par IP) → son secours IP:port.
 const sameZone = (nameUrl) => {
   try {
     const z = new URL(nameUrl).hostname.split('.').slice(1).join('.')

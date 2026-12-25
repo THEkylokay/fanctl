@@ -1,5 +1,5 @@
 # Authelia — SSO + MFA (TOTP / clé d'accès) devant les applis sans authentification propre (Design Board, ComfyUI, filebrowser…).
-# Portail : https://auth.lab.internal (par le proxy) ; port 9091 lié à 127.0.0.1. NE protège PAS fanctl ni Vaultwarden (auth propre).
+# Portail : https://auth.lab.aceesh (https://auth.aceesh y redirige) (par le proxy) ; port 9091 lié à 127.0.0.1. NE protège PAS fanctl ni Vaultwarden (auth propre).
 # Config + secrets + base : /media/SSD4TB/ACEESH/common/6_apps/homelab/authelia/{config,data} (python3 -I setup.py les prépare ; hors de git).
 name: homelab-authelia
 

@@ -1,12 +1,12 @@
 {
-  "_doc": "Catalogue des applications pilotables depuis fanctl = LISTE BLANCHE du helper (copié dans ~/.config/fanctl-apps/catalogue.json, jamais écrasé par install.sh). Dossiers de projet : uniquement sous /media/SSD4TB/ACEESH/common ou /media/HDD/common. 'url' accepte {host} (le nom par lequel on a ouvert fanctl) ; 'url_name' : adresse par nom (proxy, https://<host>.lab.internal) utilisée quand fanctl est ouvert par un nom *.lab.internal. 'host' (nom DNS, défaut = id), 'port' (secours par IP:port via le proxy), 'ip_scheme' (http|https), 'ip_fallback' (false = pas de secours IP), 'auth' ('sso' = derrière Authelia quand le SSO est actif) : lus par homelab/proxy/gen_config.py. 'health.url' : sonde HTTP facultative, 127.0.0.1 seulement. 'gpu_group' : deux applis du même groupe ne tournent pas ensemble.",
+  "_doc": "Catalogue des applications pilotables depuis fanctl = LISTE BLANCHE du helper (copié dans ~/.config/fanctl-apps/catalogue.json, jamais écrasé par install.sh). Dossiers de projet : uniquement sous /media/SSD4TB/ACEESH/common ou /media/HDD/common. 'url' accepte {host} (le nom par lequel on a ouvert fanctl) ; 'url_name' : adresse par nom (proxy, https://<host>.aceesh) utilisée quand fanctl est ouvert par un nom *.aceesh. 'host' (nom DNS, défaut = id), 'port' (secours par IP:port via le proxy), 'ip_scheme' (http|https), 'ip_fallback' (false = pas de secours IP), 'auth' ('sso' = derrière Authelia quand le SSO est actif ; 'portal' = le portail Authelia) : lus par homelab/proxy/gen_config.py. 'health.url' : sonde HTTP facultative, 127.0.0.1 seulement. 'gpu_group' : deux applis du même groupe ne tournent pas ensemble.",
   "apps": [
     {
       "id": "proxy",
       "name": "Proxy & DNS",
       "icon": "🌐",
       "group": "réseau & sécurité",
-      "description": "Caddy (HTTPS, noms *.lab.internal) + CoreDNS (DNS du homelab) sur 192.168.1.20",
+      "description": "Caddy (HTTPS, noms *.aceesh) + CoreDNS (DNS du homelab) sur 192.168.1.20",
       "compose": {
         "dir": "/media/SSD4TB/ACEESH/common/2_dev/VsCodeProjects/fanctl/homelab/proxy",
         "files": [
@@ -21,8 +21,8 @@
       "icon": "🛡️",
       "group": "réseau & sécurité",
       "description": "Authelia : mot de passe + 2e facteur devant Design Board, ComfyUI, fichiers",
-      "url": "https://auth.lab.internal/",
-      "url_name": "https://auth.lab.internal/",
+      "url": "https://auth.aceesh/",
+      "url_name": "https://auth.aceesh/",
       "host": "auth",
       "ip_fallback": false,
       "upstream": "127.0.0.1:9091",
@@ -35,7 +35,8 @@
           "compose.yaml"
         ],
         "project": "homelab-authelia"
-      }
+      },
+      "auth": "portal"
     },
     {
       "id": "vaultwarden",
@@ -44,7 +45,7 @@
       "group": "réseau & sécurité",
       "description": "Vaultwarden (compatible Bitwarden) — HTTPS obligatoire pour les applis",
       "url": "https://{host}:8222/",
-      "url_name": "https://vault.lab.internal/",
+      "url_name": "https://vault.aceesh/",
       "host": "vault",
       "port": 8222,
       "ip_scheme": "https",
@@ -81,7 +82,7 @@
       "group": "fichiers",
       "description": "Filebrowser : tout /media/SSD4TB/ACEESH",
       "url": "http://{host}:6767/",
-      "url_name": "https://files.lab.internal/",
+      "url_name": "https://files.aceesh/",
       "host": "files",
       "port": 6767,
       "auth": "sso",
@@ -104,7 +105,7 @@
       "group": "outils",
       "description": "Revue d'assets et de maquettes",
       "url": "http://{host}:8189/",
-      "url_name": "https://design-board.lab.internal/",
+      "url_name": "https://board.aceesh/",
       "port": 8189,
       "auth": "sso",
       "compose": {
@@ -117,7 +118,8 @@
       },
       "health": {
         "url": "http://127.0.0.1:8189/"
-      }
+      },
+      "host": "board"
     },
     {
       "id": "comfyui",
@@ -126,7 +128,7 @@
       "group": "IA",
       "description": "Génération d'images/3D (GPU)",
       "url": "http://{host}:8188/",
-      "url_name": "https://comfyui.lab.internal/",
+      "url_name": "https://comfyui.aceesh/",
       "port": 8188,
       "auth": "sso",
       "gpu_group": "gpu",
@@ -149,7 +151,7 @@
       "group": "test",
       "description": "Mini serveur inoffensif (8 s pour démarrer)",
       "url": "http://{host}:8199/",
-      "url_name": "https://homelab-test.lab.internal/",
+      "url_name": "https://homelab-test.aceesh/",
       "port": 8199,
       "upstream": "127.0.0.1:8199",
       "compose": {

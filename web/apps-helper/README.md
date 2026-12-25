@@ -29,6 +29,8 @@ Pour ajouter une appli, **tu** ajoutes une entrée :
 | `id` | `[a-z0-9-]`, ≤ 31 caractères |
 | `name`, `icon`, `group`, `description` | affichage (carte, regroupement) |
 | `url` | adresse à ouvrir ; `{host}` = le nom par lequel on a ouvert fanctl (jusqu'au proxy : `http://{host}:8189/`) |
+| `url_name` | adresse par nom (`https://<host>.lab.internal/`, via le proxy) ; fanctl l'utilise quand il est lui-même ouvert par un nom `*.lab.internal`, sinon `url` (secours IP:port) |
+| `host`, `port`, `ip_scheme`, `ip_fallback`, `auth` | lus par le générateur du proxy (`homelab/proxy/gen_config.py`) : nom DNS, port de secours IP:port, `http`/`https`, `false` = pas de secours, `"sso"` = derrière Authelia |
 | `compose.dir` / `files` / `project` | projet compose (nom de projet **existant** pour reprendre un conteneur déjà créé). `dir` doit être sous `/media/SSD4TB/ACEESH/common` ou `/media/HDD/common` (après résolution des liens symboliques), sinon l'entrée est refusée |
 | `health.url` | sonde HTTP facultative (127.0.0.1 uniquement) en plus du `healthcheck` du conteneur |
 | `upstream` | `127.0.0.1:port` utilisé par le proxy (`homelab/proxy/gen_config.py`) ; par défaut déduit de `health.url` |

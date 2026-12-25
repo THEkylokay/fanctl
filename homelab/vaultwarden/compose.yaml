@@ -1,0 +1,40 @@
+# Vaultwarden (gestionnaire de mots de passe compatible Bitwarden) — appli « à la demande » pilotée par fanctl.
+# Données (coffre, clés RSA, pièces jointes) : /media/SSD4TB/ACEESH/common/6_apps/homelab/vaultwarden/data — hors de git.
+# Il faut HTTPS pour les applis Bitwarden : on y accède par le proxy (https://vault.lab.internal ou https://192.168.1.20:8222),
+# JAMAIS directement : le port est lié à 127.0.0.1. Pas de SSO devant : Vaultwarden a sa propre authentification.
+#
+# Inscriptions (SIGNUPS_ALLOWED) : lues dans ./.env (VW_SIGNUPS_ALLOWED, hors de git, défaut fermé). La première fois, tu crées TON
+# compte toi-même (je ne tape ni ne génère aucun mot de passe) ; ensuite ./close-signups.sh referme les inscriptions.
+name: homelab-vaultwarden
+
+services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    container_name: homelab-vaultwarden
+    restart: "no"
+    init: true
+    user: "1000:1000"
+    environment:
+      DOMAIN: ${VW_DOMAIN:-https://vault.lab.internal}
+      SIGNUPS_ALLOWED: ${VW_SIGNUPS_ALLOWED:-false}
+      INVITATIONS_ALLOWED: "false"
+      SHOW_PASSWORD_HINT: "false"
+      WEBSOCKET_ENABLED: "true"
+      LOG_LEVEL: warn
+      ROCKET_ADDRESS: 0.0.0.0
+      ROCKET_PORT: "80"
+      # pas d'ADMIN_TOKEN : la page /admin est désactivée (moins de surface)
+    volumes:
+      - /media/SSD4TB/ACEESH/common/6_apps/homelab/vaultwarden/data:/data
+    ports:
+      - "127.0.0.1:8222:80"
+    healthcheck:
+      test: ["CMD", "/healthcheck.sh"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128

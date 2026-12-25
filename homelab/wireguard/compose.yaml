@@ -1,0 +1,42 @@
+# WireGuard (VPN) — appli « à la demande » pilotée par fanctl. Image linuxserver/wireguard (génère les clés et la config du pair).
+# - NET_ADMIN uniquement (créer l'interface wg0 DANS ce conteneur, réseau « bridge » : on ne touche pas au réseau de l'hôte) ;
+#   le module noyau `wireguard` se charge tout seul à la création de l'interface (pas de SYS_MODULE).
+# - Clés + config du téléphone : /media/SSD4TB/ACEESH/common/6_apps/homelab/wireguard/config/peer_phone/ (conf + QR PNG) — HORS de git.
+# - Écoute UDP 51820 sur l'adresse LAN du PC seulement. Depuis Internet, il faut un renvoi UDP 51820 → 192.168.1.20 dans la box :
+#   NON fait (pas de mot de passe de la box) ; tant qu'il n'existe pas, la VPN ne marche que depuis le réseau local.
+# - Mode « tunnel partagé » (split) : seul le trafic vers le réseau du VPN (10.13.13.0/24) et vers le PC (192.168.1.20) passe par le tunnel ;
+#   le DNS du pair est CoreDNS du homelab (192.168.1.20), donc les noms *.lab.internal marchent à travers le tunnel.
+name: homelab-wireguard
+
+services:
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: homelab-wireguard
+    restart: "no"
+    # (pas de init: true : le s6-overlay de l'image doit être le PID 1 ; il gère SIGTERM)
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: "1"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Europe/Paris
+      SERVERURL: ${WG_SERVERURL:-192.168.1.20}      # adresse que le téléphone contactera : IP publique/nom DDNS le jour où le renvoi existe
+      SERVERPORT: "51820"
+      PEERS: phone
+      PEERDNS: 192.168.1.20
+      INTERNAL_SUBNET: 10.13.13.0
+      ALLOWEDIPS: 10.13.13.0/24,192.168.1.20/32
+      LOG_CONFS: "false"                              # ne JAMAIS afficher les clés / le QR dans les journaux
+    volumes:
+      - /media/SSD4TB/ACEESH/common/6_apps/homelab/wireguard/config:/config
+    ports:
+      - "192.168.1.20:51820:51820/udp"
+    healthcheck:
+      test: ["CMD-SHELL", "wg show wg0 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 20s
+    mem_limit: 128m
+    pids_limit: 128

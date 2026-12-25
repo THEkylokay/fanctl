@@ -1,34 +1,35 @@
-# PREUVE DE CONCEPT du proxy HTTPS + DNS du homelab — ports HAUTS sur 127.0.0.1 (18443 / 15353).
-# Aucun bind sur 53/80/443 tant que l'utilisateur n'a pas donné son accord (voir docs/homelab-plan.md, phase 2).
-# Les fichiers Caddyfile/Corefile sont GÉNÉRÉS (gen_config.py) dans $HOMELAB_PROXY_DIR :
-#   python3 gen_config.py --domain lab.localhost --out "$HOMELAB_PROXY_DIR" --http-port 18080 --https-port 18443 --dns-port 15353
-#   HOMELAB_PROXY_DIR=/media/SSD4TB/ACEESH/common/6_apps/homelab/proxy docker compose up -d
-# L'autorité de certification privée de Caddy (clé racine !) vit dans $HOMELAB_PROXY_DIR/data : jamais dans git.
+# Proxy HTTPS + DNS du homelab (Caddy + CoreDNS), pilotés « à la demande » depuis fanctl (appli « proxy » du catalogue).
+# Les fichiers Caddyfile/Corefile sont GÉNÉRÉS depuis le catalogue par ./apply.sh (gen_config.py) dans le dossier de
+# configuration ci-dessous, hors de git ; l'autorité de certification privée de Caddy (clé racine !) vit dans son sous-dossier data/.
+#   Dossier :  /media/SSD4TB/ACEESH/common/6_apps/homelab/proxy      (surcharge possible : HOMELAB_PROXY_DIR)
+#   Adresse :  192.168.1.20 (IP LAN du PC ; surcharge : HOMELAB_LAN_IP, à garder identique à gen_config.py --lan-ip)
+# Caddy écoute sur 192.168.1.20:80/443 (+ les ports « secours » des applis), CoreDNS sur 192.168.1.20:53 et 127.0.0.1:53 : JAMAIS 0.0.0.0.
 name: homelab-proxy
 
 services:
   caddy:
     image: caddy:2-alpine
     container_name: homelab-caddy
-    restart: "no"                       # POC ; en production : unless-stopped (fait partie de la base toujours allumée)
-    network_mode: host                  # atteint les applis sur 127.0.0.1 sans docker.sock ; écoute seulement sur `default_bind`
+    restart: "no"                       # à la demande : c'est fanctl qui le démarre/arrête
+    network_mode: host                  # atteint les applis sur 127.0.0.1 sans docker.sock ; n'écoute que sur `default_bind`
     user: "1000:1000"
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     environment:
       XDG_DATA_HOME: /data
       XDG_CONFIG_HOME: /tmp/caddy-config
     volumes:
-      - ${HOMELAB_PROXY_DIR:?définir HOMELAB_PROXY_DIR}/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ${HOMELAB_PROXY_DIR}/data:/data
+      - ${HOMELAB_PROXY_DIR:-/media/SSD4TB/ACEESH/common/6_apps/homelab/proxy}/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${HOMELAB_PROXY_DIR:-/media/SSD4TB/ACEESH/common/6_apps/homelab/proxy}/data:/data
     read_only: true
     tmpfs: ["/tmp:size=16m"]
-    cap_drop: [ALL]                     # en production (ports 80/443) : cap_add: [NET_BIND_SERVICE]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]         # ports 80/443 (le binaire Caddy porte la capacité)
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
     pids_limit: 128
     healthcheck:
-      test: ["CMD", "nc", "-z", "127.0.0.1", "18443"]
-      interval: 15s
+      test: ["CMD", "nc", "-z", "${HOMELAB_LAN_IP:-192.168.1.20}", "443"]
+      interval: 10s
       timeout: 4s
       retries: 3
       start_period: 5s
@@ -40,10 +41,10 @@ services:
     user: "1000:1000"
     command: ["-conf", "/Corefile"]
     volumes:
-      - ${HOMELAB_PROXY_DIR}/Corefile:/Corefile:ro
+      - ${HOMELAB_PROXY_DIR:-/media/SSD4TB/ACEESH/common/6_apps/homelab/proxy}/Corefile:/Corefile:ro
     read_only: true
     cap_drop: [ALL]
-    cap_add: [NET_BIND_SERVICE]         # le binaire CoreDNS porte cette capacité (sinon « exec: operation not permitted ») ; sert aussi au port 53
+    cap_add: [NET_BIND_SERVICE]         # port 53
     security_opt: ["no-new-privileges:true"]
     mem_limit: 64m
     pids_limit: 64

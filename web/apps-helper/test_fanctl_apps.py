@@ -98,9 +98,15 @@ class Catalogue(unittest.TestCase):
                     self.entry(compose={"dir": self.proj, "files": ["nope.yaml"], "project": "x"}),
                     self.entry(compose={"dir": self.proj, "files": ["compose.yaml"], "project": "x; rm"}),
                     self.entry(health={"url": "http://evil.example/"}),
-                    self.entry(url="javascript:alert(1)")):
+                    self.entry(url="javascript:alert(1)"),
+                    self.entry(url_name="http://vault.lab.internal/"),
+                    self.entry(url_name="https://evil.example@x/")):
             with self.assertRaises(ValueError, msg=str(bad)):
                 h.App(bad)
+
+    def test_url_name_public(self):
+        a = h.App(self.entry(url_name="https://vault.lab.internal/"))
+        self.assertEqual(a.public()["url_name"], "https://vault.lab.internal/")
 
     def test_symlink_escape(self):
         outside = tempfile.mkdtemp()

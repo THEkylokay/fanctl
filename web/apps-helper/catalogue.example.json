@@ -1,6 +1,102 @@
 {
-  "_doc": "Catalogue des applications pilotables depuis fanctl = LISTE BLANCHE du helper (copié dans ~/.config/fanctl-apps/catalogue.json, jamais écrasé par install.sh). Dossiers de projet : uniquement sous /media/SSD4TB/ACEESH/common ou /media/HDD/common. 'url' accepte {host} (le nom par lequel on a ouvert fanctl). 'health.url' : sonde HTTP facultative, 127.0.0.1 seulement. 'gpu_group' : deux applis du même groupe ne tournent pas ensemble.",
+  "_doc": "Catalogue des applications pilotables depuis fanctl = LISTE BLANCHE du helper (copié dans ~/.config/fanctl-apps/catalogue.json, jamais écrasé par install.sh). Dossiers de projet : uniquement sous /media/SSD4TB/ACEESH/common ou /media/HDD/common. 'url' accepte {host} (le nom par lequel on a ouvert fanctl) ; 'url_name' : adresse par nom (proxy, https://<host>.lab.internal) utilisée quand fanctl est ouvert par un nom *.lab.internal. 'host' (nom DNS, défaut = id), 'port' (secours par IP:port via le proxy), 'ip_scheme' (http|https), 'ip_fallback' (false = pas de secours IP), 'auth' ('sso' = derrière Authelia quand le SSO est actif) : lus par homelab/proxy/gen_config.py. 'health.url' : sonde HTTP facultative, 127.0.0.1 seulement. 'gpu_group' : deux applis du même groupe ne tournent pas ensemble.",
   "apps": [
+    {
+      "id": "proxy",
+      "name": "Proxy & DNS",
+      "icon": "🌐",
+      "group": "réseau & sécurité",
+      "description": "Caddy (HTTPS, noms *.lab.internal) + CoreDNS (DNS du homelab) sur 192.168.1.20",
+      "compose": {
+        "dir": "/media/SSD4TB/ACEESH/common/2_dev/VsCodeProjects/fanctl/homelab/proxy",
+        "files": [
+          "compose.yaml"
+        ],
+        "project": "homelab-proxy"
+      }
+    },
+    {
+      "id": "authelia",
+      "name": "Connexion (SSO)",
+      "icon": "🛡️",
+      "group": "réseau & sécurité",
+      "description": "Authelia : mot de passe + 2e facteur devant Design Board, ComfyUI, fichiers",
+      "url": "https://auth.lab.internal/",
+      "url_name": "https://auth.lab.internal/",
+      "host": "auth",
+      "ip_fallback": false,
+      "upstream": "127.0.0.1:9091",
+      "health": {
+        "url": "http://127.0.0.1:9091/api/health"
+      },
+      "compose": {
+        "dir": "/media/SSD4TB/ACEESH/common/2_dev/VsCodeProjects/fanctl/homelab/authelia",
+        "files": [
+          "compose.yaml"
+        ],
+        "project": "homelab-authelia"
+      }
+    },
+    {
+      "id": "vaultwarden",
+      "name": "Mots de passe",
+      "icon": "🔑",
+      "group": "réseau & sécurité",
+      "description": "Vaultwarden (compatible Bitwarden) — HTTPS obligatoire pour les applis",
+      "url": "https://{host}:8222/",
+      "url_name": "https://vault.lab.internal/",
+      "host": "vault",
+      "port": 8222,
+      "ip_scheme": "https",
+      "upstream": "127.0.0.1:8222",
+      "health": {
+        "url": "http://127.0.0.1:8222/alive"
+      },
+      "compose": {
+        "dir": "/media/SSD4TB/ACEESH/common/2_dev/VsCodeProjects/fanctl/homelab/vaultwarden",
+        "files": [
+          "compose.yaml"
+        ],
+        "project": "homelab-vaultwarden"
+      }
+    },
+    {
+      "id": "wireguard",
+      "name": "VPN WireGuard",
+      "icon": "🔒",
+      "group": "réseau & sécurité",
+      "description": "Tunnel vers le homelab (UDP 51820). Depuis Internet seulement si la box renvoie le port",
+      "compose": {
+        "dir": "/media/SSD4TB/ACEESH/common/2_dev/VsCodeProjects/fanctl/homelab/wireguard",
+        "files": [
+          "compose.yaml"
+        ],
+        "project": "homelab-wireguard"
+      }
+    },
+    {
+      "id": "filebrowser",
+      "name": "Fichiers",
+      "icon": "📁",
+      "group": "fichiers",
+      "description": "Filebrowser : tout /media/SSD4TB/ACEESH",
+      "url": "http://{host}:6767/",
+      "url_name": "https://files.lab.internal/",
+      "host": "files",
+      "port": 6767,
+      "auth": "sso",
+      "upstream": "127.0.0.1:6767",
+      "health": {
+        "url": "http://127.0.0.1:6767/health"
+      },
+      "compose": {
+        "dir": "/media/SSD4TB/ACEESH/common/6_apps/filebrowser",
+        "files": [
+          "compose.yaml"
+        ],
+        "project": "aceesh"
+      }
+    },
     {
       "id": "design-board",
       "name": "Design Board",
@@ -8,12 +104,20 @@
       "group": "outils",
       "description": "Revue d'assets et de maquettes",
       "url": "http://{host}:8189/",
+      "url_name": "https://design-board.lab.internal/",
+      "port": 8189,
+      "auth": "sso",
       "compose": {
         "dir": "/media/SSD4TB/ACEESH/common/6_apps/design-board",
-        "files": ["docker-compose.yml", "docker-compose.override.yml"],
+        "files": [
+          "docker-compose.yml",
+          "docker-compose.override.yml"
+        ],
         "project": "design-board"
       },
-      "health": {"url": "http://127.0.0.1:8189/"}
+      "health": {
+        "url": "http://127.0.0.1:8189/"
+      }
     },
     {
       "id": "comfyui",
@@ -22,14 +126,21 @@
       "group": "IA",
       "description": "Génération d'images/3D (GPU)",
       "url": "http://{host}:8188/",
+      "url_name": "https://comfyui.lab.internal/",
+      "port": 8188,
+      "auth": "sso",
       "gpu_group": "gpu",
       "start_timeout_s": 600,
       "compose": {
         "dir": "/media/SSD4TB/ACEESH/common/6_apps/workflow-AI-game/genai-comfyui",
-        "files": ["compose.yaml"],
+        "files": [
+          "compose.yaml"
+        ],
         "project": "genai-lab"
       },
-      "health": {"url": "http://127.0.0.1:8188/"}
+      "health": {
+        "url": "http://127.0.0.1:8188/"
+      }
     },
     {
       "id": "homelab-test",
@@ -38,10 +149,14 @@
       "group": "test",
       "description": "Mini serveur inoffensif (8 s pour démarrer)",
       "url": "http://{host}:8199/",
+      "url_name": "https://homelab-test.lab.internal/",
+      "port": 8199,
       "upstream": "127.0.0.1:8199",
       "compose": {
         "dir": "/media/SSD4TB/ACEESH/common/2_dev/VsCodeProjects/fanctl/homelab/test-app",
-        "files": ["compose.yaml"],
+        "files": [
+          "compose.yaml"
+        ],
         "project": "homelab-test"
       }
     }

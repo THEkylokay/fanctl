@@ -1,0 +1,31 @@
+# Authelia — SSO + MFA (TOTP / clé d'accès) devant les applis sans authentification propre (Design Board, ComfyUI, filebrowser…).
+# Portail : https://auth.lab.internal (par le proxy) ; port 9091 lié à 127.0.0.1. NE protège PAS fanctl ni Vaultwarden (auth propre).
+# Config + secrets + base : /media/SSD4TB/ACEESH/common/6_apps/homelab/authelia/{config,data} (python3 -I setup.py les prépare ; hors de git).
+name: homelab-authelia
+
+services:
+  authelia:
+    image: authelia/authelia:latest
+    container_name: homelab-authelia
+    restart: "no"
+    init: true
+    user: "1000:1000"
+    environment:
+      X_AUTHELIA_CONFIG_FILTERS: template        # permet {{ secret "…" }} dans configuration.yml
+    command: ["authelia", "--config", "/config/configuration.yml"]
+    volumes:
+      - /media/SSD4TB/ACEESH/common/6_apps/homelab/authelia/config:/config
+      - /media/SSD4TB/ACEESH/common/6_apps/homelab/authelia/data:/data
+    ports:
+      - "127.0.0.1:9091:9091"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9091/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    # (pas de read_only : Authelia refuse de démarrer sur un système de fichiers en lecture seule)
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    pids_limit: 128

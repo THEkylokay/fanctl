@@ -69,7 +69,14 @@ const transitional = computed(() => (data.value?.apps || []).some((a) => a.state
 
 const LABELS = { stopped: 'Arrêtée', starting: 'Démarrage…', running: 'En marche', stopping: 'Arrêt…', error: 'Erreur' }
 const label = (s) => LABELS[s] || s
-const openUrl = (a) => (a.url || '').replace('{host}', window.location.hostname)
+// Ouvert par un nom du homelab (fanctl.lab.internal) → l'adresse par nom de l'appli (HTTPS via le proxy) ; sinon (par IP) → son secours IP:port.
+const sameZone = (nameUrl) => {
+  try {
+    const z = new URL(nameUrl).hostname.split('.').slice(1).join('.')
+    return !!z && window.location.hostname.endsWith('.' + z)
+  } catch { return false }
+}
+const openUrl = (a) => (a.url_name && sameZone(a.url_name) ? a.url_name : (a.url || '').replace('{host}', window.location.hostname))
 function iconTitle(a) {
   if (a.state === 'running') return `Ouvrir ${a.name}`
   if (a.state === 'starting') return `${a.name} démarre, en attente du healthcheck…`

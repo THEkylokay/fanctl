@@ -8,3 +8,8 @@ __pycache__/
 web/.env
 web/frontend/node_modules/
 web/frontend/dist/
+
+# homelab : secrets / états locaux (ne jamais versionner)
+homelab/**/.env
+homelab/wireguard/*.conf
+homelab/authelia/*.local*

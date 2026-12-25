@@ -85,6 +85,9 @@ class App:
         self.url = s("url", "", 300)
         if self.url and not re.match(r"^https?://", self.url):
             raise ValueError("url invalide")
+        self.url_name = s("url_name", "", 300)       # adresse par nom (proxy) : https://<host>.lab.internal/
+        if self.url_name and not re.match(r"^https://[a-z0-9.-]+(:\d+)?/", self.url_name):
+            raise ValueError("url_name invalide")
         self.description = s("description", "", 300)
         self.gpu_group = raw.get("gpu_group") or None
         if self.gpu_group is not None and not (isinstance(self.gpu_group, str) and ID_RE.match(self.gpu_group)):
@@ -116,7 +119,7 @@ class App:
         self.files = files
 
     def public(self) -> dict:
-        return {"id": self.id, "name": self.name, "icon": self.icon, "group": self.group, "url": self.url,
+        return {"id": self.id, "name": self.name, "icon": self.icon, "group": self.group, "url": self.url, "url_name": self.url_name,
                 "description": self.description, "gpu": bool(self.gpu_group), "control": self.control}
 
     def compose_cmd(self, *args: str) -> list[str]:

@@ -4,6 +4,13 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Web: the startup default profile now also applies its screens and brightness.** The profile is
+  selected ~5 s after the container starts, which is BEFORE anyone logs in, so the screens, the laptop
+  backlight and the per-screen levels of the profile could not be reached; after the login the screens
+  watcher then restored the LAST remembered levels (after a night-movie evening: 0 % on every monitor).
+  When the desktop session was not up yet, the boot code now waits for it (up to 15 min), applies the
+  profile's screens, laptop brightness and per-screen levels, and retries the levels for ~80 s so the
+  DisplayLink veil extension, which loads a few seconds after the login, gets them too.
 - **Homelab « à la demande » — phase 1: start/stop apps from fanctl ("🧩 Applications" tab).** One card per app of
   a host-side catalogue (`~/.config/fanctl-apps/catalogue.json`): the icon opens the app only when it is started AND
   healthy (greyed otherwise), the toggle below goes stopped → starting (spinner until the healthcheck passes) →

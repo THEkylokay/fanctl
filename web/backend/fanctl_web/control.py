@@ -50,6 +50,14 @@ UNSTICK_MAX_ATTEMPTS = 3
 NIGHT_PROFILE_NAME = "night mode"
 BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"  # kernel-wide: same value inside the container
 BOOT_PROFILE_DELAY_S = 5.0  # let hwmon / D-Bus settle before the boot-time profile
+# The container starts at boot, before anyone logs in: the desktop (screens, laptop backlight)
+# only answers once the session is up. How long we wait for that, and how often / how many
+# times the profile's per-screen levels are retried once it does (the DisplayLink veil
+# extension loads a few seconds after the login).
+BOOT_SCREENS_WAIT_S = 15 * 60
+BOOT_SCREENS_POLL_S = 3.0
+BOOT_SCREENS_RETRIES = 20
+BOOT_SCREENS_RETRY_S = 4.0
 ERROR_TTL_SECONDS = 60.0
 
 # Pause between two monitors being switched off, and how long to wait for the
@@ -159,7 +167,41 @@ class FanController:
         if self._profile(self._default_profile_id) is None:
             return
         log.info("boot: applying default profile %s", self._default_profile_id)
+        session_up = await asyncio.to_thread(core.get_displays) is not None
         await self._soft("Profil par défaut", self.select_profile(self._default_profile_id))
+        if not session_up:
+            # Nobody is logged in yet: the screens, the laptop backlight and the per-screen
+            # levels of the profile could not be applied above, and once the login happens
+            # the screens watcher would put back the LAST remembered levels (night movie
+            # mode at 0 % on every screen, for instance). Do those parts when the desktop answers.
+            await self._apply_boot_screens(self._default_profile_id)
+
+    async def _apply_boot_screens(self, profile_id: str) -> None:
+        """Second half of the boot-time profile: wait for the desktop session, then apply the
+        profile's screens, laptop brightness and per-screen brightness."""
+        deadline = time.monotonic() + BOOT_SCREENS_WAIT_S
+        while await asyncio.to_thread(core.get_displays) is None:
+            if time.monotonic() > deadline:
+                log.warning("boot: no desktop session after %d s, screens of profile %s not applied",
+                            BOOT_SCREENS_WAIT_S, profile_id)
+                return
+            await asyncio.sleep(BOOT_SCREENS_POLL_S)
+        prof = self._profile(profile_id)
+        if prof is None:
+            return
+        log.info("boot: desktop session is up, applying the screens of profile %s", profile_id)
+        if prof.get("displays") is not None:
+            await self._soft("Écrans", self._apply_enabled(prof["displays"]))
+        if prof.get("brightness") is not None:
+            await self._soft("Luminosité", self.set_brightness(prof["brightness"], only_if_changed=True))
+        levels = prof.get("screen_levels")
+        if not levels:
+            return
+        for _ in range(BOOT_SCREENS_RETRIES):
+            done = await self._apply_profile_screens(levels, second_pass=False)
+            if set(levels) <= done:
+                break
+            await asyncio.sleep(BOOT_SCREENS_RETRY_S)   # veil extension / dock still coming up
 
     async def set_default_profile(self, profile_id: str | None) -> None:
         if profile_id is not None and self._profile(profile_id) is None:
@@ -827,10 +869,13 @@ class FanController:
         except Exception as exc:
             raise ControlError("fenêtres : %s (extension fanctl-windows activée ? session à rouvrir ?)" % exc) from exc
 
-    async def _apply_profile_screens(self, levels: dict, second_pass: bool = True) -> None:
+    async def _apply_profile_screens(self, levels: dict, second_pass: bool = True) -> set:
         """Put a profile's per-screen brightness on the screens it knows (by EDID identity);
         screens it doesn't know, or that are unplugged, are left alone. The layout may still
-        be settling after the profile's screens were switched, so a second pass follows."""
+        be settling after the profile's screens were switched, so a second pass follows.
+        Returns the keys that were actually set."""
+        done: set = set()
+
         def work():
             screens = display.discover(refresh=True)
             by_key = {s.key: s for s in screens}
@@ -839,6 +884,7 @@ class FanController:
                 if s is not None and s.backend != "none":
                     try:
                         display.set_level(s, max(s.min_level, pct / 100.0))
+                        done.add(key)
                     except Exception as exc:
                         log.warning("profile brightness %s: %s", s.name, exc)
             display._flush_pending()   # saved levels = the profile's, so the watcher agrees
@@ -848,6 +894,7 @@ class FanController:
         if second_pass:
             asyncio.get_running_loop().call_later(
                 3.0, lambda: asyncio.ensure_future(self._apply_profile_screens(levels, False)))
+        return done
 
     async def set_screen_level(self, key: str, pct: float) -> int:
         screen = next((s for s in self._screens if s.key == key), None)

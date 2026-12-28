@@ -38,6 +38,8 @@ services:
       # uid of the real desktop session — only used for the auto-lock toggle,
       # which has to connect as that exact user (see core.py's _session_dconf).
       FANCTL_SESSION_UID: ${FANCTL_SESSION_UID:-1000}
+      # Pages allowed to show fanctl inside a frame (the 3D hub on :1111). Add the LAN address in .env for the phone.
+      FANCTL_FRAME_ANCESTORS: ${FANCTL_FRAME_ANCESTORS:-http://localhost:1111 http://127.0.0.1:1111}
       TZ: ${TZ:-Europe/Paris}
       # Arrêt propre : WebSocket d'OBS (Outils > Réglages du serveur WebSocket). Sans mot de passe ici,
       # l'arrêt propre refuse de fermer OBS tant qu'il ne peut pas lui parler (sauf « forcer »).

@@ -4,6 +4,10 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Web: can be shown inside the 3D Hub (`http://<host>:1111`).** New env `FANCTL_FRAME_ANCESTORS` (space-separated
+  http(s) origins; default `http://localhost:1111 http://127.0.0.1:1111`, the LAN one goes in the untracked `web/.env`):
+  the CSP gets `frame-ancestors 'self' <origins>` and `X-Frame-Options: DENY` is only sent when the list is empty.
+  Nobody else can frame the UI.
 - **Web: the startup default profile now also applies its screens and brightness.** The profile is
   selected ~5 s after the container starts, which is BEFORE anyone logs in, so the screens, the laptop
   backlight and the per-screen levels of the profile could not be reached; after the login the screens

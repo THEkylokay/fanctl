@@ -39,8 +39,11 @@ from .shutdown import ShutdownError, ShutdownManager
 log = logging.getLogger("fanctl_web.api")
 
 STATIC_DIR = Path(os.environ.get("FANCTL_STATIC_DIR", "/app/static"))
+# Pages allowed to embed fanctl in a frame (the 3D hub, http://<host>:1111). Empty = nobody (default).
+_FRAME_ANCESTORS = [o for o in os.environ.get("FANCTL_FRAME_ANCESTORS", "").split() if o.startswith(("http://", "https://"))]
+_FRAME_CSP = ("'self' " + " ".join(_FRAME_ANCESTORS)) if _FRAME_ANCESTORS else "'none'"
 _CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-        "script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; "
+        "script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors " + _FRAME_CSP + "; "
         "base-uri 'self'; form-action 'self'; object-src 'none'")
 
 bus = EventBus()
@@ -83,8 +86,11 @@ class SecurityHeaders:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 present = {k.lower() for k, _ in headers}
-                for name, value in ((b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer"),
-                                    (b"x-frame-options", b"DENY"), (b"content-security-policy", _CSP.encode())):
+                fixed = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer"),
+                         (b"content-security-policy", _CSP.encode())]
+                if not _FRAME_ANCESTORS:          # X-Frame-Options cannot list several origins: CSP frame-ancestors does it
+                    fixed.append((b"x-frame-options", b"DENY"))
+                for name, value in fixed:
                     if name not in present:
                         headers.append((name, value))
                 message["headers"] = headers

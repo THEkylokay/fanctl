@@ -166,15 +166,21 @@ class FanController:
         await asyncio.sleep(BOOT_PROFILE_DELAY_S)
         if self._profile(self._default_profile_id) is None:
             return
-        log.info("boot: applying default profile %s", self._default_profile_id)
-        session_up = await asyncio.to_thread(core.get_displays) is not None
-        await self._soft("Profil par défaut", self.select_profile(self._default_profile_id))
-        if not session_up:
-            # Nobody is logged in yet: the screens, the laptop backlight and the per-screen
-            # levels of the profile could not be applied above, and once the login happens
-            # the screens watcher would put back the LAST remembered levels (night movie
-            # mode at 0 % on every screen, for instance). Do those parts when the desktop answers.
-            await self._apply_boot_screens(self._default_profile_id)
+        try:
+            log.info("boot: applying default profile %s", self._default_profile_id)
+            session_up = await asyncio.to_thread(core.get_displays) is not None
+            await self._soft("Profil par défaut", self.select_profile(self._default_profile_id))
+            if not session_up:
+                # Nobody is logged in yet: the screens, the laptop backlight and the per-screen
+                # levels of the profile could not be applied above, and once the login happens
+                # the screens watcher would put back the LAST remembered levels (night movie
+                # mode at 0 % on every screen, for instance). Do those parts when the desktop answers.
+                await self._apply_boot_screens(self._default_profile_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # this task is fire-and-forget: without this, a bug here is invisible
+            log.exception("boot: default profile failed")
 
     async def _apply_boot_screens(self, profile_id: str) -> None:
         """Second half of the boot-time profile: wait for the desktop session, then apply the
@@ -362,6 +368,13 @@ class FanController:
         try:
             await coro
         except ControlError as exc:
+            self._last_error = "%s : %s" % (label, exc)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # e.g. the screens code raising RuntimeError because nobody is logged in yet: that
+            # must not abort the rest of the profile (nor kill the boot task silently).
+            log.warning("%s : %s", label, exc)
             self._last_error = "%s : %s" % (label, exc)
 
     async def select_profile(self, profile_id: str, *, skip_night: bool = False) -> None:

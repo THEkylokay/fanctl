@@ -30,6 +30,16 @@ const SETTLE_MS = 8000;        // no learning while monitors are (re)appearing
 const AFTER_APPLY_MS = 2500;   // geometry changes right after we placed a window are ours, not the user's
 const LEARN_DELAY_MS = 1200;   // debounce while the user drags / resizes
 const REAPPLY_DELAY_MS = 1500; // after a layout change, wait for the shell to finish before re-placing
+// A new window is still "settling" for this long: toolkits restore their OWN maximized state / size a few
+// seconds after the first frame (Electron, Chromium, Qt, GTK4) and Mutter may auto-maximize big new windows.
+// During that time we keep putting the window back where its rule says, and we never LEARN from it.
+// Right after the login (a dozen apps autostarting, DisplayLink screens appearing) it is long; for a window the
+// user opens later it is short, so that maximizing it by hand a few seconds after opening it is not undone.
+const GRACE_MS = 12000;
+const GRACE_LATER_MS = 4500;
+const LOGIN_PHASE_MS = 90000;
+const PLACE_STEPS_MS = [120, 900, 2200, 4500, 8000, 12000];
+const REPAIR_DELAY_MS = 200;   // a window that maximizes itself during its grace period is repaired this fast
 const MAX_BOTH = Meta.MaximizeFlags?.BOTH;
 
 const maxArgs = (fn) => (typeof fn === 'function' && fn.length > 0 && MAX_BOTH !== undefined ? [MAX_BOTH] : []);
@@ -42,6 +52,7 @@ export default class FanctlWindows extends Extension {
         this._handles = new Map();      // MetaWindow -> {ids, appliedAt, learnTimer}
         this._timers = new Set();
         this._settleUntil = Date.now() + SETTLE_MS;
+        this._enabledAt = Date.now();
 
         this._refreshLayout(() => {
             this._importDejaOnce();
@@ -172,7 +183,8 @@ export default class FanctlWindows extends Extension {
             }
             return;
         }
-        const h = {ids: [], appliedAt: 0, learnTimer: 0};
+        const h = {ids: [], appliedAt: 0, learnTimer: 0, born: Date.now(), repairTimer: 0,
+            grace: Date.now() - this._enabledAt < LOGIN_PHASE_MS ? GRACE_MS : GRACE_LATER_MS};
         const on = (sig, fn) => h.ids.push(win.connect(sig, fn));
         on('position-changed', () => this._onGeometry(win));
         on('size-changed', () => this._onGeometry(win));
@@ -181,29 +193,45 @@ export default class FanctlWindows extends Extension {
         on('workspace-changed', () => this._onGeometry(win));
         on('unmanaged', () => this._untrack(win));
         this._handles.set(win, h);
-        // Place it once the app has had a moment to map itself; once more shortly after, since many
-        // toolkits (Electron, Qt) reposition themselves right after their first frame.
-        this._later(120, () => this._applyWin(win));
-        this._later(900, () => this._applyWin(win));
+        // Place it once the app has had a moment to map itself, then keep checking during the grace
+        // period: many toolkits reposition / maximize themselves after their first frame, and after a
+        // login with a dozen autostarting apps that can be several seconds later. Only the first
+        // placement is unconditional; the later ones act only when the window deviates from its rule.
+        PLACE_STEPS_MS.forEach((ms, i) => {
+            if (i === 0 || ms <= h.grace) this._later(ms, () => this._applyWin(win, i > 0));
+        });
     }
 
     _untrack(win) {
         const h = this._handles?.get(win);
         if (!h) return;
         if (h.learnTimer) { GLib.source_remove(h.learnTimer); this._timers.delete(h.learnTimer); }
+        if (h.repairTimer) { GLib.source_remove(h.repairTimer); this._timers.delete(h.repairTimer); }
         for (const id of h.ids) { try { win.disconnect(id); } catch (e) { /* already gone */ } }
         this._handles.delete(win);
     }
 
     _rule(win) { return this._data.rules[win.get_wm_class()] ?? null; }
 
-    _applyWin(win) {
+    // Is the window somewhere else than its rule says (screen, size, position, maximized state)?
+    _deviates(win, t) {
+        const isMax = !!(win.maximized_horizontally && win.maximized_vertically);
+        if (isMax !== t.maximized) return true;
+        if (isMax) return win.get_monitor() !== t.index;
+        if (win.get_monitor() !== t.index) return true;
+        const r = win.get_frame_rect();
+        const off = (a, b) => Math.abs(a - b) > 3;
+        return (t.hasPos && (off(r.x, t.x) || off(r.y, t.y))) || (t.hasSize && (off(r.width, t.w) || off(r.height, t.h)));
+    }
+
+    _applyWin(win, onlyIfDeviates = false) {
         const h = this._handles?.get(win);
         if (!h || !this._data.options.enabled || win.is_fullscreen?.()) return false;
         const rule = this._rule(win);
         const t = resolveTarget(rule, this._layout);
         if (!t) return false;
         try {
+            if (onlyIfDeviates && !this._deviates(win, t)) return false;
             h.appliedAt = Date.now();
             const wasMax = win.maximized_horizontally || win.maximized_vertically;
             if (wasMax) win.unmaximize(...maxArgs(win.unmaximize));
@@ -238,6 +266,20 @@ export default class FanctlWindows extends Extension {
     _onGeometry(win) {
         const h = this._handles?.get(win);
         if (!h || !this._data.options.enabled) return;
+        if (Date.now() - h.born < h.grace) {
+            // The window is still settling: what it does now is the app's own doing, not the user's.
+            // Don't learn; if it maximized itself against its rule, put it back right away.
+            if (!h.repairTimer) {
+                h.repairTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, REPAIR_DELAY_MS, () => {
+                    this._timers.delete(h.repairTimer);
+                    h.repairTimer = 0;
+                    try { this._applyWin(win, true); } catch (e) { console.error(`fanctl Windows: ${e}`); }
+                    return GLib.SOURCE_REMOVE;
+                });
+                this._timers.add(h.repairTimer);
+            }
+            return;
+        }
         if (h.learnTimer) { GLib.source_remove(h.learnTimer); this._timers.delete(h.learnTimer); }
         h.learnTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LEARN_DELAY_MS, () => {
             this._timers.delete(h.learnTimer);
@@ -256,7 +298,7 @@ export default class FanctlWindows extends Extension {
         const rule = this._data.rules[id] ?? null;
         const now = Date.now();
         if (!force) {
-            if (now < this._settleUntil || now - h.appliedAt < AFTER_APPLY_MS) return null;
+            if (now < this._settleUntil || now - h.appliedAt < AFTER_APPLY_MS || now - h.born < h.grace) return null;
             if (rule && (rule.auto === false || rule.enabled === false)) return null;
             if (!rule && !this._data.options.auto_create) return null;
             // The rule's screen is unplugged: this window is wherever it landed, not where the user wants it.

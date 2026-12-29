@@ -4,6 +4,19 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Boot default profile, really fixed: the screens' brightness was never applied after a boot without login.**
+  The previous fix was right but never ran: with nobody logged in, the screens code raised a plain `RuntimeError`,
+  `select_profile` only tolerated `ControlError`, so the fire-and-forget boot task died silently before it
+  even started waiting for the session (log: "boot: applying default profile" and nothing after). Now every optional
+  part of a profile is tolerated (`_soft` logs and goes on) and the boot task logs any failure. Regression test
+  `tests/test_boot_profile.py` (fails without the fix).
+- **Windows no longer come back maximized after a login.** Many apps (Electron, Chromium, Qt, GTK4) maximize themselves
+  or restore their own size a few seconds after their first frame, after fanctl-windows had already placed them (it only
+  tried at 0.1 s and 0.9 s). A new window now has a grace period (12 s after a login, 4.5 s for windows opened later):
+  it is re-checked at 0.1/0.9/2.2/4.5/8/12 s, a self-maximize is undone within 0.2 s, and nothing is learned from the window
+  meanwhile (so an app's own maximize can no longer overwrite a saved rule). Verified in a nested headless GNOME Shell
+  (`tests/nested-shell/late-maximize.sh`: old extension stays maximized, new one goes back to the saved 500x400).
+  Needs one log out / log in to be loaded.
 - **Web: can be shown inside the 3D Hub (`http://<host>:1111`).** New env `FANCTL_FRAME_ANCESTORS` (space-separated
   http(s) origins; default `http://localhost:1111 http://127.0.0.1:1111`, the LAN one goes in the untracked `web/.env`):
   the CSP gets `frame-ancestors 'self' <origins>` and `X-Frame-Options: DENY` is only sent when the list is empty.

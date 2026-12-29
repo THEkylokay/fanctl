@@ -37,6 +37,11 @@ class States(unittest.TestCase):
         self.assertEqual(s, "error")
         self.assertIn("137", e)
 
+    def test_stopped_from_outside_with_sigterm_is_not_an_error(self):
+        # `docker stop` outside fanctl after a fanctl start: exit 143 (SIGTERM) must read as "stopped", not "s'est arrêté (code 143)"
+        last = {"op": "start", "ok": True, "ts": NOW - 5000}
+        self.assertEqual(st([C("a", "exited", "Exited (143) 1 hour ago")], last=last), ("stopped", None))
+
     def test_stop_with_sigkill_is_not_an_error(self):
         last = {"op": "stop", "ok": True, "ts": NOW - 5}
         self.assertEqual(st([C("a", "exited", "Exited (137) 1 second ago")], last=last)[0], "stopped")

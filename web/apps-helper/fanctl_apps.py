@@ -179,7 +179,8 @@ def compute_state(containers: list[dict], op: dict | None, last: dict | None, pr
     running = [c for c in containers if c["state"] == "running"]
     restarting = [c for c in containers if c["state"] == "restarting"]
     started_by_us = bool(last and last.get("op") == "start")
-    crashed = [c for c in containers if c["state"] == "exited" and c["exit"] not in (None, 0)]
+    # 143 = SIGTERM : arrêt voulu (docker stop / compose stop lancé hors de fanctl), pas un plantage. 137 (SIGKILL, OOM) reste une erreur.
+    crashed = [c for c in containers if c["state"] == "exited" and c["exit"] not in (None, 0, 143)]
     if restarting:
         return "error", "%s redémarre en boucle" % restarting[0]["name"]
     if not running:

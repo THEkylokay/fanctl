@@ -4,6 +4,10 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Applications: a container stopped from outside is no longer reported as a crash.** After a start from fanctl,
+  a `docker stop` done elsewhere left the exit code 143 (SIGTERM) and the panel showed "design-board s'est arrêté
+  (code 143)" with an error log. 143 now reads as a normal stop; 137 (SIGKILL / out of memory) is still an error.
+  Test added in `web/apps-helper/test_fanctl_apps.py`. Takes effect when the helper next wakes up (it exits when idle).
 - **Boot default profile, really fixed: the screens' brightness was never applied after a boot without login.**
   The previous fix was right but never ran: with nobody logged in, the screens code raised a plain `RuntimeError`,
   `select_profile` only tolerated `ControlError`, so the fire-and-forget boot task died silently before it

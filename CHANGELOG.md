@@ -4,6 +4,13 @@ All notable changes to fanctl, in reverse-chronological order (newest first).
 
 ## Unreleased
 
+- **Windows: moving or resizing a new window is no longer undone.** The settling period added on 2026-12-29 (to undo apps
+  that maximize themselves) also put back windows the user had moved, for up to 12 s after opening them. Now it ends the
+  moment the user touches the window (grabs it with the mouse or keyboard, clicks or types in it): from then on the window
+  is theirs and where they leave it is learned as usual. The period itself is shorter (8 s right after the login, 4 s
+  otherwise, was 12 / 4.5) and a window is placed as soon as it is mapped, not 120 ms later. Nested-shell tests:
+  `tests/nested-shell/user-move.sh` (a fake user moves the window with Alt+F7 through Mutter's RemoteDesktop; the old
+  extension fails it) and `late-maximize.sh` still pass. Needs one log out / log in.
 - **Applications: a container stopped from outside is no longer reported as a crash.** After a start from fanctl,
   a `docker stop` done elsewhere left the exit code 143 (SIGTERM) and the panel showed "design-board s'est arrêté
   (code 143)" with an error log. 143 now reads as a normal stop; 137 (SIGKILL / out of memory) is still an error.

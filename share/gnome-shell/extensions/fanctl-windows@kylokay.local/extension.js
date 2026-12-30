@@ -1,5 +1,6 @@
 import Meta from 'gi://Meta';
 import GLib from 'gi://GLib';
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -33,12 +34,14 @@ const REAPPLY_DELAY_MS = 1500; // after a layout change, wait for the shell to f
 // A new window is still "settling" for this long: toolkits restore their OWN maximized state / size a few
 // seconds after the first frame (Electron, Chromium, Qt, GTK4) and Mutter may auto-maximize big new windows.
 // During that time we keep putting the window back where its rule says, and we never LEARN from it.
-// Right after the login (a dozen apps autostarting, DisplayLink screens appearing) it is long; for a window the
-// user opens later it is short, so that maximizing it by hand a few seconds after opening it is not undone.
-const GRACE_MS = 12000;
-const GRACE_LATER_MS = 4500;
+// Right after the login (a dozen apps autostarting, DisplayLink screens appearing) it is longer; for a window the
+// user opens later it is short. And it ENDS THE MOMENT THE USER TOUCHES THE WINDOW (grabs it to move / resize it, or
+// clicks / types in it): from then on the window is theirs, we never move it again.
+const GRACE_MS = 8000;
+const GRACE_LATER_MS = 4000;
 const LOGIN_PHASE_MS = 90000;
-const PLACE_STEPS_MS = [120, 900, 2200, 4500, 8000, 12000];
+const PLACE_STEPS_MS = [120, 900, 2200, 4000, 8000];
+const USER_INPUT_GUARD_MS = 250; // input this soon after the window appeared is the click / key that launched it
 const REPAIR_DELAY_MS = 200;   // a window that maximizes itself during its grace period is repaired this fast
 const MAX_BOTH = Meta.MaximizeFlags?.BOTH;
 
@@ -66,6 +69,25 @@ export default class FanctlWindows extends Extension {
             });
         });
         this._createdId = global.display.connect('window-created', (_d, win) => this._track(win));
+        // The user takes the window (drag, resize, keyboard move): from now on the window is theirs.
+        this._grabId = global.display.connect('grab-op-begin', (_d, win) => { if (win) this._userTook(win); });
+        // A click or a key press in a window that is still settling (maximize button, double-click on the title bar,
+        // typing in it...) means the same.
+        this._inputId = global.stage.connect('captured-event', (_a, ev) => {
+            const t = ev.type();
+            if (t === Clutter.EventType.BUTTON_PRESS || t === Clutter.EventType.KEY_PRESS || t === Clutter.EventType.TOUCH_BEGIN) {
+                const w = global.display.focus_window;
+                const h = w && this._handles?.get(w);
+                if (h && !h.user && Date.now() - h.born > USER_INPUT_GUARD_MS && Date.now() - h.born < h.grace) this._userTook(w);
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        // Place the window as soon as it is shown (before the first frame is painted when possible), not 120 ms later.
+        this._mapId = global.window_manager.connect('map', (_wm, actor) => {
+            const w = actor.meta_window;
+            const h = this._handles?.get(w);
+            if (h && !h.user && Date.now() - h.born < h.grace) this._applyWin(w, true);   // only the first map, never a later one
+        });
         for (const actor of global.get_window_actors()) this._track(actor.meta_window);
 
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
@@ -76,7 +98,10 @@ export default class FanctlWindows extends Extension {
     disable() {
         if (this._monitorsId) Main.layoutManager.disconnect(this._monitorsId);
         if (this._createdId) global.display.disconnect(this._createdId);
-        this._monitorsId = this._createdId = null;
+        if (this._grabId) global.display.disconnect(this._grabId);
+        if (this._inputId) global.stage.disconnect(this._inputId);
+        if (this._mapId) global.window_manager.disconnect(this._mapId);
+        this._monitorsId = this._createdId = this._grabId = this._inputId = this._mapId = null;
         for (const win of [...this._handles.keys()]) this._untrack(win);
         for (const id of this._timers) GLib.source_remove(id);
         this._timers.clear();
@@ -183,7 +208,7 @@ export default class FanctlWindows extends Extension {
             }
             return;
         }
-        const h = {ids: [], appliedAt: 0, learnTimer: 0, born: Date.now(), repairTimer: 0,
+        const h = {ids: [], appliedAt: 0, learnTimer: 0, born: Date.now(), repairTimer: 0, user: false,
             grace: Date.now() - this._enabledAt < LOGIN_PHASE_MS ? GRACE_MS : GRACE_LATER_MS};
         const on = (sig, fn) => h.ids.push(win.connect(sig, fn));
         on('position-changed', () => this._onGeometry(win));
@@ -198,8 +223,19 @@ export default class FanctlWindows extends Extension {
         // login with a dozen autostarting apps that can be several seconds later. Only the first
         // placement is unconditional; the later ones act only when the window deviates from its rule.
         PLACE_STEPS_MS.forEach((ms, i) => {
-            if (i === 0 || ms <= h.grace) this._later(ms, () => this._applyWin(win, i > 0));
+            if (i === 0 || ms <= h.grace) this._later(ms, () => { if (!this._handles?.get(win)?.user) this._applyWin(win, i > 0); });
         });
+    }
+
+    // The user grabbed / clicked / typed in the window: stop every automatic placement of it for good, and let the
+    // normal learning (auto rules) take over right away, so that where they leave it is remembered.
+    _userTook(win) {
+        const h = this._handles?.get(win);
+        if (!h || h.user) return;
+        h.user = true;
+        h.grace = 0;
+        h.appliedAt = 0;
+        if (h.repairTimer) { GLib.source_remove(h.repairTimer); this._timers.delete(h.repairTimer); h.repairTimer = 0; }
     }
 
     _untrack(win) {
@@ -273,7 +309,7 @@ export default class FanctlWindows extends Extension {
                 h.repairTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, REPAIR_DELAY_MS, () => {
                     this._timers.delete(h.repairTimer);
                     h.repairTimer = 0;
-                    try { this._applyWin(win, true); } catch (e) { console.error(`fanctl Windows: ${e}`); }
+                    try { if (!h.user) this._applyWin(win, true); } catch (e) { console.error(`fanctl Windows: ${e}`); }
                     return GLib.SOURCE_REMOVE;
                 });
                 this._timers.add(h.repairTimer);
